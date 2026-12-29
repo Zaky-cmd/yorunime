@@ -1,6 +1,17 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { CheckCircle2 } from 'lucide-react';
 import { load, save } from '../utils/storage';
+import { cleanSlug } from '../services/api';
+
+// Slug lama bisa berupa URL penuh (chapter BacaKomik) — bersihkan saat
+// dimuat dan saat dicatat agar tautan /baca/ dan /nonton/ selalu valid.
+const cleanEntry = (e, keys) => {
+  if (!e || typeof e !== 'object') return e;
+  const out = { ...e };
+  keys.forEach((k) => { if (out[k] != null) out[k] = cleanSlug(out[k]) || out[k]; });
+  return out;
+};
+const cleanList = (list, keys) => (Array.isArray(list) ? list.map((e) => cleanEntry(e, keys)) : []);
 
 const LibraryContext = createContext(null);
 export const useLibrary = () => useContext(LibraryContext);
@@ -8,10 +19,10 @@ export const useLibrary = () => useContext(LibraryContext);
 const MAX_HISTORY = 60;
 
 export function LibraryProvider({ children }) {
-  const [bookmarks, setBookmarks] = useState(() => load('bookmarks', []));
-  const [watchHistory, setWatchHistory] = useState(() => load('watchHistory', []));
-  const [readHistory, setReadHistory] = useState(() => load('readHistory', []));
-  const [recentlyViewed, setRecentlyViewed] = useState(() => load('recentlyViewed', []));
+  const [bookmarks, setBookmarks] = useState(() => cleanList(load('bookmarks', []), ['id']));
+  const [watchHistory, setWatchHistory] = useState(() => cleanList(load('watchHistory', []), ['animeId', 'episodeId']));
+  const [readHistory, setReadHistory] = useState(() => cleanList(load('readHistory', []), ['comicId', 'chapterId']));
+  const [recentlyViewed, setRecentlyViewed] = useState(() => cleanList(load('recentlyViewed', []), ['id']));
   const [searchHistory, setSearchHistory] = useState(() => load('searchHistory', []));
   const [settings, setSettings] = useState(() =>
     load('settings', { displayName: '', autoNext: true, readerMode: 'vertical', readerZoom: 100 }),
@@ -39,17 +50,18 @@ export function LibraryProvider({ children }) {
 
   const toggleBookmark = useCallback((item) => {
     setBookmarks((prev) => {
-      const exists = prev.some((b) => b.kind === item.kind && b.id === String(item.id));
+      const exists = prev.some((b) => b.kind === item.kind && b.id === cleanSlug(item.id));
       if (exists) {
         showToast('Dihapus dari Koleksi Gue.');
-        return prev.filter((b) => !(b.kind === item.kind && b.id === String(item.id)));
+        return prev.filter((b) => !(b.kind === item.kind && b.id === cleanSlug(item.id)));
       }
       showToast('Masuk Koleksi Gue. Mantap!');
-      return [{ ...item, id: String(item.id), savedAt: Date.now() }, ...prev];
+      return [{ ...item, id: cleanSlug(item.id), savedAt: Date.now() }, ...prev];
     });
   }, [showToast]);
 
-  const recordWatch = useCallback((entry) => {
+  const recordWatch = useCallback((rawEntry) => {
+    const entry = cleanEntry(rawEntry, ['animeId', 'episodeId']);
     setWatchHistory((prev) => {
       const rest = prev.filter((h) => !(h.animeId === entry.animeId && h.episodeId === entry.episodeId));
       const sameAnime = prev.find((h) => h.animeId === entry.animeId && h.episodeId === entry.episodeId);
@@ -57,7 +69,8 @@ export function LibraryProvider({ children }) {
     });
   }, []);
 
-  const recordRead = useCallback((entry) => {
+  const recordRead = useCallback((rawEntry) => {
+    const entry = cleanEntry(rawEntry, ['comicId', 'chapterId']);
     setReadHistory((prev) => {
       const rest = prev.filter((h) => !(h.comicId === entry.comicId && h.chapterId === entry.chapterId));
       const same = prev.find((h) => h.comicId === entry.comicId && h.chapterId === entry.chapterId);
@@ -68,8 +81,8 @@ export function LibraryProvider({ children }) {
   const recordView = useCallback((item) => {
     if (!item?.id) return;
     setRecentlyViewed((prev) =>
-      [{ kind: item.kind, id: String(item.id), title: item.title, poster: item.poster, viewedAt: Date.now() },
-        ...prev.filter((v) => !(v.kind === item.kind && v.id === String(item.id)))].slice(0, 30),
+      [{ kind: item.kind, id: cleanSlug(item.id), title: item.title, poster: item.poster, viewedAt: Date.now() },
+        ...prev.filter((v) => !(v.kind === item.kind && v.id === cleanSlug(item.id)))].slice(0, 30),
     );
   }, []);
 

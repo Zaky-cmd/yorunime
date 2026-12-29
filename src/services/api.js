@@ -43,7 +43,8 @@ function setRoute(route) {
 }
 
 /* ---------- Cache stale-while-revalidate (memori + persisten) ---------- */
-const PERSIST_KEY = 'yorunime-api-cache-sanka-v1';
+const PERSIST_KEY = 'yorunime-api-cache-sanka-v2';
+const OLD_PERSIST_KEYS_EXTRA = ['yorunime-api-cache-sanka-v1'];
 const OLD_PERSIST_KEYS = ['yorunime-api-cache-v2', 'yorunime-catalog-route'];
 const MAX_PERSIST_BYTES = 1_400_000;
 const MAX_ENTRY_BYTES = 350_000;
@@ -55,7 +56,7 @@ const MAX_STALE = 6 * 60 * 60 * 1000;
 
 function loadPersist() {
   try {
-    OLD_PERSIST_KEYS.forEach((k) => localStorage.removeItem(k));
+    [...OLD_PERSIST_KEYS, ...OLD_PERSIST_KEYS_EXTRA].forEach((k) => localStorage.removeItem(k));
     const raw = localStorage.getItem(PERSIST_KEY);
     const parsed = raw ? JSON.parse(raw) : {};
     return parsed && typeof parsed === 'object' ? parsed : {};
@@ -177,6 +178,25 @@ const ANIME = '/anime/animekompi';
 const COMIC = '/comic/bacakomik';
 const enc = encodeURIComponent;
 
+/**
+ * Slug dari API kadang berupa URL penuh (mis. chapter BacaKomik:
+ * https://bacakomik.cx/<slug-chapter>/) atau path. Ambil segmen path
+ * terakhir tanpa trailing slash/query/hash, decode aman. Slug polos
+ * dikembalikan apa adanya.
+ */
+export function cleanSlug(value) {
+  if (value === null || value === undefined) return null;
+  let text = String(value).trim();
+  if (!text) return null;
+  text = text.split(/[?#]/)[0].replace(/\/+$/, '');
+  if (/^https?:\/\//i.test(text) || text.includes('/')) {
+    const parts = text.split('/').filter(Boolean);
+    text = parts[parts.length - 1] || '';
+  }
+  try { text = decodeURIComponent(text); } catch { /* biarkan apa adanya */ }
+  return text || null;
+}
+
 /* ---------------- Normalisasi ---------------- */
 
 const names = (v) => {
@@ -188,7 +208,7 @@ const names = (v) => {
 
 export function normalizeAnime(raw, { full = false } = {}) {
   if (!raw) return null;
-  const slug = raw.slug && raw.anime_slug ? raw.anime_slug : raw.slug;
+  const slug = cleanSlug(raw.slug && raw.anime_slug ? raw.anime_slug : raw.slug);
   if (!slug) return null;
   const isEpisodeItem = Boolean(raw.anime_slug);
   return {
@@ -209,7 +229,7 @@ export function normalizeAnime(raw, { full = false } = {}) {
     rating: raw.rating ?? null,
     synopsis: full ? cleanText(raw.synopsis || '') : cleanText(raw.synopsis || '').slice(0, 320),
     latestEpisode: isEpisodeItem && raw.episode ? `Episode ${raw.episode}` : (raw.episode && !isEpisodeItem ? null : null),
-    latestEpisodeSlug: isEpisodeItem ? raw.slug : null,
+    latestEpisodeSlug: isEpisodeItem ? cleanSlug(raw.slug) : null,
     airedStart: null,
     airedEnd: null,
     scheduleTime: raw.time || null,
@@ -218,17 +238,17 @@ export function normalizeAnime(raw, { full = false } = {}) {
 }
 
 export function normalizeEpisode(raw) {
-  if (!raw || !raw.slug) return null;
+  if (!raw || !cleanSlug(raw.slug)) return null;
   const num = raw.num ?? raw.number ?? raw.episode ?? null;
   return {
-    id: String(raw.slug),
+    id: cleanSlug(raw.slug),
     index: num !== null && num !== undefined ? String(num) : null,
     title: cleanText(raw.title) || (num ? `Episode ${num}` : 'Episode'),
     views: raw.views ?? null,
     date: raw.date ? String(raw.date).slice(0, 10) : null,
     isNew: false,
     image: raw.image || null,
-    animeId: raw.anime_slug || raw.detail_slug || null,
+    animeId: cleanSlug(raw.anime_slug || raw.detail_slug),
   };
 }
 
@@ -238,11 +258,11 @@ const chapterNumberFrom = (text) => {
 };
 
 export function normalizeComic(raw, { full = false } = {}) {
-  if (!raw || !raw.slug) return null;
+  if (!raw || !cleanSlug(raw.slug)) return null;
   const latestNum = chapterNumberFrom(raw.chapter);
   return {
     kind: 'comic',
-    id: String(raw.slug),
+    id: cleanSlug(raw.slug),
     title: cleanText(raw.title) || 'Tanpa judul',
     altTitle: cleanText(raw.otherTitle || ''),
     score: raw.rating && raw.rating !== '-' ? String(raw.rating) : null,
@@ -266,11 +286,12 @@ export function normalizeComic(raw, { full = false } = {}) {
 }
 
 export function normalizeChapter(raw) {
-  if (!raw || !raw.slug) return null;
-  const number = chapterNumberFrom(raw.slug) || chapterNumberFrom(raw.title);
+  const slug = cleanSlug(raw?.slug);
+  if (!raw || !slug) return null;
+  const number = chapterNumberFrom(slug) || chapterNumberFrom(raw.title);
   return {
-    id: String(raw.slug),
-    slug: String(raw.slug),
+    id: slug,
+    slug,
     name: cleanText(raw.title) || (number ? `Chapter ${number}` : 'Chapter'),
     number: number ? String(number) : null,
     date: raw.date || null,
@@ -299,13 +320,13 @@ const filterListRaw = () => swr('animeFilterList', MAX_STALE, async () => {
   return json.data || {};
 });
 
-const animeDetailRaw = (slug) => swr(cacheKey('animeDetailRaw', slug), 10 * 60 * 1000, async () => {
-  const json = await request(`${ANIME}/detail/${enc(slug)}`);
+const animeDetailRaw = (slug) => swr(cacheKey('animeDetailRaw', cleanSlug(slug)), 10 * 60 * 1000, async () => {
+  const json = await request(`${ANIME}/detail/${enc(cleanSlug(slug))}`);
   return json.data || {};
 });
 
-const comicDetailRaw = (slug) => swr(cacheKey('comicDetailRaw', slug), 30 * 60 * 1000, async () => {
-  const json = await request(`${COMIC}/detail/${enc(slug)}`, { timeout: 30000 });
+const comicDetailRaw = (slug) => swr(cacheKey('comicDetailRaw', cleanSlug(slug)), 30 * 60 * 1000, async () => {
+  const json = await request(`${COMIC}/detail/${enc(cleanSlug(slug))}`, { timeout: 30000 });
   return json.detail || {};
 });
 
@@ -346,7 +367,7 @@ const producers = {
       day: String(g.day || '').toUpperCase(),
       items: dedupeById((Array.isArray(g.list) ? g.list : []).map((r) => normalizeAnime({
         ...r,
-        anime_slug: r.slug,
+        anime_slug: cleanSlug(r.slug),
         anime_title: r.title,
         episode: r.episode,
       })).filter(Boolean)),
@@ -421,7 +442,7 @@ const producers = {
 
   async animeDetail(id) {
     const raw = await animeDetailRaw(id);
-    const anime = normalizeAnime({ ...raw, slug: raw.slug || id }, { full: true });
+    const anime = normalizeAnime({ ...raw, slug: cleanSlug(raw.slug) || cleanSlug(id) }, { full: true });
     const all = (Array.isArray(raw.episodes) ? raw.episodes : []).map(normalizeEpisode).filter(Boolean);
     const episodes = all
       .filter((e) => e.index !== '0')
@@ -442,7 +463,7 @@ const producers = {
   },
 
   async animeStream(episodeSlug) {
-    const json = await request(`${ANIME}/episode/${enc(episodeSlug)}`);
+    const json = await request(`${ANIME}/episode/${enc(cleanSlug(episodeSlug))}`);
     const data = json.data || {};
     const rawServers = [
       ...(Array.isArray(data.mirrors) ? data.mirrors.map((m) => ({
@@ -485,19 +506,19 @@ const producers = {
     const episodeList = (Array.isArray(data.episode_list) ? data.episode_list : [])
       .map(normalizeEpisode).filter(Boolean)
       .sort((a, b) => (parseFloat(a.index) || 0) - (parseFloat(b.index) || 0));
-    const prevSlug = data.prev_episode || data.prev?.slug || null;
-    const nextSlug = data.next_episode || data.next?.slug || null;
+    const prevSlug = cleanSlug(data.prev_episode || data.prev?.slug);
+    const nextSlug = cleanSlug(data.next_episode || data.next?.slug);
     return {
       route: activeRoute,
       episode: normalizeEpisode({
-        slug: data.slug || episodeSlug,
+        slug: cleanSlug(data.slug) || cleanSlug(episodeSlug),
         num: data.episode,
         title: data.title,
-        anime_slug: data.anime_slug || data.detail_slug,
+        anime_slug: cleanSlug(data.anime_slug || data.detail_slug),
       }),
-      episodePrev: prevSlug ? { id: String(prevSlug) } : null,
-      episodeNext: nextSlug ? { id: String(nextSlug) } : null,
-      animeSlug: data.anime_slug || data.detail_slug || null,
+      episodePrev: prevSlug ? { id: prevSlug } : null,
+      episodeNext: nextSlug ? { id: nextSlug } : null,
+      animeSlug: cleanSlug(data.anime_slug || data.detail_slug),
       animeTitle: data.anime_title || data.animeTitle || null,
       episodeList,
       servers,
@@ -560,7 +581,7 @@ const producers = {
 
   async comicDetail(id) {
     const raw = await comicDetailRaw(id);
-    const comic = normalizeComic({ ...raw, slug: raw.slug || id }, { full: true });
+    const comic = normalizeComic({ ...raw, slug: cleanSlug(raw.slug) || cleanSlug(id) }, { full: true });
     const chapters = (Array.isArray(raw.chapters) ? raw.chapters : [])
       .map(normalizeChapter).filter(Boolean)
       .sort((a, b) => (parseFloat(a.number) || 0) - (parseFloat(b.number) || 0));
@@ -577,19 +598,16 @@ const producers = {
   },
 
   async comicRead(id, chapter) {
-    const json = await request(`${COMIC}/chapter/${enc(chapter)}`, { timeout: 30000 });
+    const cleanChapter = cleanSlug(chapter);
+    const json = await request(`${COMIC}/chapter/${enc(cleanChapter)}`, { timeout: 30000 });
     const images = (Array.isArray(json.images) ? json.images : [])
       .filter((u) => typeof u === 'string' && /^https?:\/\//.test(u));
-    const slugFromUrl = (u) => {
-      if (!u) return null;
-      const parts = String(u).replace(/\/$/, '').split('/');
-      return parts[parts.length - 1] || null;
-    };
+    const slugFromUrl = cleanSlug;
     return {
       images,
       raw: {
         title: json.title || null,
-        number: chapterNumberFrom(chapter) || chapterNumberFrom(json.title),
+        number: chapterNumberFrom(cleanChapter) || chapterNumberFrom(json.title),
         navigation: {
           prev: slugFromUrl(json.navigation?.prev),
           next: slugFromUrl(json.navigation?.next),
