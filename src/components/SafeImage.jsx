@@ -29,7 +29,7 @@ import { useEffect, useRef, useState } from 'react';
  */
 
 const STREAM_HOST = 'anime.haidarxd.my.id';
-const ROUTE_KEY = 'yorunime-image-route-v3';
+const ROUTE_KEY = 'yorunime-image-route-v4';
 const MAX_CONCURRENT = 8;
 const ATTEMPT_TIMEOUT_MS = 6000;
 const RETRY_DELAY_MS = 2500;
@@ -55,8 +55,13 @@ function imageRoutes(src, width = 360, quality = 78) {
   // Rantai pendek: weserv terbukti tampil 6/6+6/6 di live. Proxy CORS
   // publik lambat/mati dan membuat tiap gambar menunggu puluhan detik
   // sebelum placeholder — dibuang. Direct no-referrer cadangan terakhir.
+  // Same-origin /stream-proxy mengubah referer jadi domain sendiri;
+  // gambar tidak terkunci IP seperti video, jadi jalur ini cadangan
+  // kedua bila weserv rate-limit/tumbang, sebelum direct no-referrer.
+  const sameOrigin = `/stream-proxy${url.pathname.replace(/^\/stream/, '')}${url.search}`;
   return [
     { src: weserv, referrerPolicy: 'no-referrer' },
+    { src: sameOrigin, referrerPolicy: 'no-referrer' },
     { src, referrerPolicy: 'no-referrer' },
   ];
 }
@@ -64,7 +69,7 @@ function imageRoutes(src, width = 360, quality = 78) {
 let preferredRoute = (() => {
   try {
     const saved = Number(localStorage.getItem(ROUTE_KEY));
-    return saved === 1 ? 1 : 0;
+    return saved === 1 || saved === 2 ? saved : 0;
   } catch {
     return 0;
   }
@@ -159,10 +164,11 @@ async function resolveCandidates(candidates, width, quality) {
 function loadImage(candidates, width, quality, priority) {
   const key = `${width}|${candidates.join('|')}`;
   if (!inflight.has(key)) {
-    // Hero/eager tidak menunggu antrean kartu.
-    const task = priority
+    // Prioritas viewport masuk depan antrean (tetap dibatasi konkurensi
+    // agar tidak burst); hanya eager/hero yang bypass antrean.
+    const task = priority === 'eager'
       ? resolveCandidates(candidates, width, quality)
-      : enqueue(() => resolveCandidates(candidates, width, quality));
+      : enqueue(() => resolveCandidates(candidates, width, quality), Boolean(priority));
     inflight.set(key, task.finally(() => inflight.delete(key)));
   }
   return inflight.get(key);
@@ -234,7 +240,9 @@ export default function SafeImage({
     let cancelled = false;
     let retryTimer;
     const attempt = (isRetry) => {
-      loadImage(candidates, width, quality, loading === 'eager').then((result) => {
+      const rect = holderRef.current?.getBoundingClientRect();
+      const inViewport = rect && rect.top < window.innerHeight * 1.5 && rect.bottom > 0;
+      loadImage(candidates, width, quality, loading === 'eager' ? 'eager' : inViewport).then((result) => {
         if (cancelled) return;
         if (result) {
           setRoute(result);

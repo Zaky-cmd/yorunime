@@ -1,16 +1,18 @@
 /**
- * Proxy putar YORUNIME — satu invokasi mengambil JSON stream DAN byte video.
+ * Proxy putar YORUNIME — satu invokasi mengambil JSON stream DAN byte video,
+ * dengan sesi upstream yang konsisten.
  *
- * Kenapa harus satu invokasi: token stream API HaidarPlay terkunci ke IP
- * peminta JSON (stream_policy.lock_mode="ip"). Bukti live: JSON direct ->
- * video direct dari browser lain IP-nya mismatch (403 STREAM_IP_MISMATCH),
- * JSON lewat proxy -> token terikat IP proxy. Jadi satu-satunya jalur
- * deterministik: server yang meminta JSON adalah server yang sama yang
- * mengambil byte videonya, dalam request yang sama.
- *
- * GET /api/play?episode=<id numerik>&quality=<360p|480p|720p|1080p>[&download=1]
- * Bukan open proxy: episode wajib numerik, kualitas dari daftar tetap,
- * upstream hanya host API + raw_url yang diberikan API untuk episode itu.
+ * Bukti live: token terkunci IP (stream_policy.lock_mode="ip") dan bahkan
+ * satu invokasi masih STREAM_IP_MISMATCH. Hipotesis yang diuji di sini:
+ * sesi diikat cookie Set-Cookie dari respons JSON, header harus persis sama
+ * antara JSON dan video, dan X-Forwarded-For pengguna tidak boleh bocor ke
+ * upstream. Percobaan berurutan dalam invokasi yang sama:
+ *   1. stream_url + cookie + referer API
+ *   2. stream_url tanpa referer (+ cookie)
+ *   3. raw_url + cookie + referer API
+ *   4. raw_url tanpa referer (+ cookie)
+ * Status tiap percobaan dicatat ke log function (tanpa token/URL).
+ * Mode ?debug=1 mengembalikan ringkasan status percobaan (tanpa token/IP).
  */
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -20,6 +22,14 @@ export const config = { maxDuration: 60 };
 const API_BASE = 'https://anime.haidarxd.my.id';
 const QUALITIES = ['360p', '480p', '720p', '1080p'];
 const UA = 'Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36';
+
+// Header dasar yang PERSIS sama untuk JSON dan video.
+const BASE_HEADERS = {
+  'User-Agent': UA,
+  'Accept-Language': 'id-ID,id;q=0.9,en;q=0.8',
+  Referer: `${API_BASE}/`,
+  Origin: API_BASE,
+};
 
 function fail(res, status, message) {
   if (res.headersSent) { res.end(); return; }
@@ -39,6 +49,19 @@ async function fetchWithTimeout(url, options, ms) {
   }
 }
 
+function cookieHeaderFrom(headers) {
+  let list = [];
+  if (typeof headers.getSetCookie === 'function') list = headers.getSetCookie();
+  if (!list.length) {
+    const single = headers.get('set-cookie');
+    if (single) list = [single];
+  }
+  const pairs = list
+    .map((c) => String(c).split(';')[0].trim())
+    .filter((c) => c.includes('='));
+  return pairs.length ? pairs.join('; ') : null;
+}
+
 export default async function handler(req, res) {
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     return fail(res, 405, 'Metode tidak didukung.');
@@ -46,26 +69,47 @@ export default async function handler(req, res) {
   const url = new URL(req.url, 'http://localhost');
   const episode = url.searchParams.get('episode') || '';
   const quality = url.searchParams.get('quality') || '480p';
+  const debug = url.searchParams.get('debug') === '1';
   if (!/^\d{1,12}$/.test(episode) || !QUALITIES.includes(quality)) {
     return fail(res, 400, 'Parameter episode/kualitas tidak valid.');
   }
 
-  // 1) JSON stream — IP invokasi ini yang mengikat token.
+  const attempts = [];
+  const note = (label, status, extra = {}) => {
+    attempts.push({ label, status, ...extra });
+    console.log(`[play] episode=${episode} q=${quality} ${label} -> ${status}`);
+  };
+
+  // 1) JSON stream dengan sesi konsisten; simpan cookie-nya.
   let servers;
+  let cookie = null;
+  let policy = null;
   try {
     const jsonRes = await fetchWithTimeout(
       `${API_BASE}/api/anime/stream/${episode}`,
-      { headers: { Accept: 'application/json', 'User-Agent': UA, Referer: `${API_BASE}/` } },
+      { headers: { ...BASE_HEADERS, Accept: 'application/json' } },
       15000,
     );
-    if (!jsonRes.ok) return fail(res, 502, 'Sumber video lagi bermasalah. Coba lagi bentar lagi.');
+    cookie = cookieHeaderFrom(jsonRes.headers);
+    note('json', jsonRes.status, { setCookie: Boolean(cookie) });
+    if (!jsonRes.ok) {
+      if (debug) return sendDebug(res, episode, quality, policy, attempts);
+      return fail(res, 502, 'Sumber video lagi bermasalah. Coba lagi bentar lagi.');
+    }
     const json = await jsonRes.json();
     servers = Array.isArray(json?.data?.servers) ? json.data.servers : [];
-  } catch {
+    const p = json?.data?.stream_policy;
+    if (p) policy = { lockMode: p.lock_mode || null, boundIpCount: Array.isArray(p.bound_ips) ? p.bound_ips.length : null, boundDomainCount: Array.isArray(p.bound_domains) ? p.bound_domains.length : null };
+  } catch (err) {
+    note('json', `error:${err?.name || 'fetch'}`);
+    if (debug) return sendDebug(res, episode, quality, policy, attempts);
     return fail(res, 502, 'Sumber video lagi bermasalah. Coba lagi bentar lagi.');
   }
   const direct = servers.filter((s) => (s.type || 'direct').toLowerCase() === 'direct' && (s.stream_url || s.raw_url));
-  if (!direct.length) return fail(res, 404, 'Server video belum tersedia buat episode ini.');
+  if (!direct.length) {
+    if (debug) return sendDebug(res, episode, quality, policy, attempts);
+    return fail(res, 404, 'Server video belum tersedia buat episode ini.');
+  }
 
   const qNum = (s) => parseInt(s.quality, 10) || 0;
   const target = parseInt(quality, 10);
@@ -74,26 +118,44 @@ export default async function handler(req, res) {
     || [...sorted].reverse().find((s) => qNum(s) <= target)
     || sorted[0];
 
-  // 2) Byte video dari invokasi yang sama; stream_url dulu, raw_url cadangan.
-  const candidates = [chosen.stream_url, chosen.raw_url].filter(Boolean);
-  const range = req.headers.range;
+  // 2) Percobaan video berurutan, sesi sama, tanpa X-Forwarded-For pengguna
+  // (fetch Node tidak meneruskannya; kita juga tidak menyalin header masuk).
+  const range = debug ? 'bytes=0-1023' : req.headers.range;
+  const variants = [
+    { label: 'stream+cookie+referer', target: chosen.stream_url, referer: true },
+    { label: 'stream+cookie-noreferer', target: chosen.stream_url, referer: false },
+    { label: 'raw+cookie+referer', target: chosen.raw_url, referer: true },
+    { label: 'raw+cookie-noreferer', target: chosen.raw_url, referer: false },
+  ].filter((v) => v.target);
+
   let upstream = null;
-  for (const candidate of candidates) {
+  for (const variant of variants) {
+    const headers = {
+      'User-Agent': BASE_HEADERS['User-Agent'],
+      'Accept-Language': BASE_HEADERS['Accept-Language'],
+      Accept: 'video/mp4,video/*;q=0.9,*/*;q=0.5',
+      ...(variant.referer ? { Referer: BASE_HEADERS.Referer, Origin: BASE_HEADERS.Origin } : {}),
+      ...(cookie ? { Cookie: cookie } : {}),
+      ...(range ? { Range: range } : {}),
+    };
     try {
       // eslint-disable-next-line no-await-in-loop
-      const attempt = await fetchWithTimeout(candidate, {
-        method: req.method,
-        headers: {
-          'User-Agent': UA,
-          Referer: `${API_BASE}/`,
-          Accept: 'video/mp4,video/*;q=0.9,*/*;q=0.5',
-          ...(range ? { Range: range } : {}),
-        },
-      }, 20000);
-      if (attempt.ok || attempt.status === 206) { upstream = attempt; break; }
+      const attempt = await fetchWithTimeout(variant.target, { method: debug ? 'GET' : req.method, headers }, 20000);
+      note(variant.label, attempt.status, { contentType: (attempt.headers.get('content-type') || '').split(';')[0] || null });
+      if (attempt.ok || attempt.status === 206) {
+        if (debug) {
+          await attempt.body?.cancel().catch(() => {});
+          return sendDebug(res, episode, quality, policy, attempts);
+        }
+        upstream = attempt;
+        break;
+      }
       await attempt.body?.cancel().catch(() => {});
-    } catch { /* coba kandidat berikutnya */ }
+    } catch (err) {
+      note(variant.label, `error:${err?.name || 'fetch'}`);
+    }
   }
+  if (debug) return sendDebug(res, episode, quality, policy, attempts);
   if (!upstream) return fail(res, 502, 'Videonyanya belum bisa dimuat. Coba lagi, siapa tahu udah muncul.');
 
   res.statusCode = upstream.status;
@@ -112,8 +174,15 @@ export default async function handler(req, res) {
   try {
     await pipeline(Readable.fromWeb(upstream.body), res);
   } catch {
-    // Klien memutus koneksi (seek/ganti kualitas) — normal untuk video.
     if (!res.writableEnded) res.end();
   }
+  return undefined;
+}
+
+function sendDebug(res, episode, quality, policy, attempts) {
+  res.statusCode = 200;
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-store');
+  res.end(JSON.stringify({ episode, quality, policy, attempts }));
   return undefined;
 }
