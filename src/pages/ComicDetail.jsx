@@ -73,13 +73,13 @@ export default function ComicDetail() {
       </button>
 
       <section className="relative overflow-hidden rounded-3xl border border-white/[0.07] shadow-card">
-        <SafeImage src={comic.cover || comic.poster} alt="" loading="eager"
+        <SafeImage src={[comic.cover, comic.poster]} alt="" loading="eager"
           className="absolute inset-0 h-full w-full object-cover" />
         <div className="absolute inset-0 bg-gradient-to-t from-ink via-ink/70 to-ink/25" />
         <div className="relative flex flex-col gap-5 p-5 pt-28 sm:p-8 sm:pt-36 md:flex-row md:items-end">
           <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5 }}
             className="w-36 shrink-0 overflow-hidden rounded-2xl border border-white/15 shadow-card sm:w-44">
-            <PosterImage src={comic.poster} alt={comic.title} className="aspect-[2/3] w-full object-cover" />
+            <PosterImage src={[comic.poster, comic.cover]} alt={comic.title} className="aspect-[2/3] w-full object-cover" />
           </motion.div>
           <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5, delay: 0.08 }}
             className="min-w-0">

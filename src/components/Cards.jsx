@@ -46,7 +46,7 @@ export const AnimeCard = memo(function AnimeCard({ anime, fluid = false }) {
       className={fluid ? '' : 'w-[132px] shrink-0 snap-start sm:w-[156px] lg:w-[172px]'}>
       <Link to={`/anime/${anime.id}`} className="group block" aria-label={anime.title}>
         <div className="relative overflow-hidden rounded-2xl border border-white/[0.06] bg-panel shadow-card">
-          <PosterImage src={anime.poster} alt={anime.title}
+          <PosterImage src={[anime.poster, anime.cover]} alt={anime.title}
             className="aspect-[2/3] w-full object-cover transition-transform duration-500 group-hover:scale-[1.07]" />
           <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/10 to-transparent opacity-90" />
           <BookmarkButton item={anime} />
@@ -83,7 +83,7 @@ export const ComicCard = memo(function ComicCard({ comic, fluid = false }) {
       className={fluid ? '' : 'w-[132px] shrink-0 snap-start sm:w-[156px] lg:w-[172px]'}>
       <Link to={`/komik/${comic.id}`} state={{ comic }} className="group block" aria-label={comic.title}>
         <div className="relative overflow-hidden rounded-2xl border border-white/[0.06] bg-panel shadow-card">
-          <PosterImage src={comic.poster} alt={comic.title}
+          <PosterImage src={[comic.poster, comic.cover]} alt={comic.title}
             className="aspect-[2/3] w-full object-cover transition-transform duration-500 group-hover:scale-[1.07]" />
           <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/10 to-transparent opacity-90" />
           <BookmarkButton item={comic} />

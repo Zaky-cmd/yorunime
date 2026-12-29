@@ -35,7 +35,7 @@ export default function HeroBanner({ items }) {
             transition={{ duration: 0.8, ease: [0.22, 1, 0.36, 1] }}
             className="absolute inset-0"
           >
-            <SafeImage src={current.cover || current.poster} alt="" loading="eager"
+            <SafeImage src={[current.cover, current.poster]} alt="" loading="eager"
               className="h-full w-full object-cover" />
           </motion.div>
         </AnimatePresence>
@@ -48,7 +48,7 @@ export default function HeroBanner({ items }) {
             initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5 }}
             className="hidden w-36 shrink-0 overflow-hidden rounded-2xl border border-white/15 shadow-card md:block lg:w-44"
           >
-            <SafeImage src={current.poster} alt={current.title} loading="eager"
+            <SafeImage src={[current.poster, current.cover]} alt={current.title} loading="eager"
               className="aspect-[2/3] w-full object-cover" />
           </motion.div>
           <AnimatePresence mode="wait">
