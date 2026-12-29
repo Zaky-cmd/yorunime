@@ -10,7 +10,6 @@ body {
   background-image:
     radial-gradient(900px 480px at 85% -10%, rgba(139, 92, 246, 0.16), transparent 60%),
     radial-gradient(700px 420px at -10% 20%, rgba(109, 40, 217, 0.10), transparent 60%);
-  background-attachment: fixed;
 }
 
 ::selection { background: rgba(139, 92, 246, 0.45); }
@@ -22,10 +21,26 @@ body {
 .thin-scrollbar::-webkit-scrollbar-thumb { background: rgba(255,255,255,.16); border-radius: 999px; }
 
 .glass {
-  background: rgba(22, 22, 29, 0.66);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  background: rgba(18, 18, 24, 0.94);
   border: 1px solid rgba(255, 255, 255, 0.08);
+}
+@media (min-width: 1024px) {
+  .glass {
+    background: rgba(22, 22, 29, 0.66);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+  }
+}
+
+/* Section di bawah fold tidak dirender sampai mendekati viewport */
+.cv-section {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 440px;
+}
+
+.carousel-scroll {
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
 }
 
 .skeleton {

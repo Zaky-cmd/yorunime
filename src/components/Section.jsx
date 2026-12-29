@@ -32,7 +32,7 @@ export function Carousel({ children, label }) {
   return (
     <div className="group/carousel relative">
       <div ref={ref} aria-label={label}
-        className="no-scrollbar -mx-4 flex snap-x snap-mandatory gap-3 overflow-x-auto scroll-smooth px-4 pb-1 sm:mx-0 sm:px-0 lg:gap-4">
+        className="carousel-scroll no-scrollbar -mx-4 flex snap-x snap-proximity gap-3 overflow-x-auto overscroll-x-contain px-4 pb-1 sm:mx-0 sm:px-0 lg:gap-4">
         {children}
       </div>
       <button type="button" aria-label="Geser ke kiri" onClick={() => scroll(-1)}
@@ -48,15 +48,15 @@ export function Carousel({ children, label }) {
 }
 
 export const fadeUp = {
-  initial: { opacity: 0, y: 18 },
-  whileInView: { opacity: 1, y: 0 },
+  initial: { opacity: 0 },
+  whileInView: { opacity: 1 },
   viewport: { once: true, margin: '-40px' },
-  transition: { duration: 0.45, ease: [0.22, 1, 0.36, 1] },
+  transition: { duration: 0.3, ease: 'easeOut' },
 };
 
 export function Reveal({ children, className, delay = 0 }) {
   return (
-    <motion.section {...fadeUp} transition={{ ...fadeUp.transition, delay }} className={className}>
+    <motion.section {...fadeUp} transition={{ ...fadeUp.transition, delay }} className={`cv-section ${className || ''}`}>
       {children}
     </motion.section>
   );

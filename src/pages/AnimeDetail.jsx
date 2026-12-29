@@ -61,13 +61,13 @@ export default function AnimeDetail() {
       </button>
 
       <section className="relative overflow-hidden rounded-3xl border border-white/[0.07] shadow-card">
-        <SafeImage src={[anime.cover, anime.poster]} alt="" loading="eager"
+        <SafeImage src={[anime.cover, anime.poster]} alt="" loading="eager" width={960}
           className="absolute inset-0 h-full w-full object-cover" />
         <div className="absolute inset-0 bg-gradient-to-t from-ink via-ink/70 to-ink/25" />
         <div className="relative flex flex-col gap-5 p-5 pt-28 sm:p-8 sm:pt-36 md:flex-row md:items-end">
           <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5 }}
             className="w-36 shrink-0 overflow-hidden rounded-2xl border border-white/15 shadow-card sm:w-44">
-            <PosterImage src={[anime.poster, anime.cover]} alt={anime.title} className="aspect-[2/3] w-full object-cover" />
+            <PosterImage src={[anime.poster, anime.cover]} alt={anime.title} className="aspect-[2/3] w-full object-cover" width={400} />
           </motion.div>
           <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5, delay: 0.08 }}
             className="min-w-0">
@@ -76,7 +76,7 @@ export default function AnimeDetail() {
               <p className="mt-1 text-sm text-zinc-400">{anime.altTitle}</p>
             )}
             <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm text-zinc-300">
-              {anime.type && <span className="rounded-md bg-white/12 px-2 py-0.5 font-semibold backdrop-blur">{anime.type}</span>}
+              {anime.type && <span className="rounded-md bg-white/12 px-2 py-0.5 font-semibold">{anime.type}</span>}
               {statusLabel(anime.status) && <span className="font-semibold text-electric">{statusLabel(anime.status)}</span>}
               {anime.year && <span className="flex items-center gap-1"><CalendarDays className="h-4 w-4" />{anime.year}</span>}
               {anime.studio && <span className="flex items-center gap-1"><Building2 className="h-4 w-4" />{anime.studio}</span>}
@@ -87,7 +87,7 @@ export default function AnimeDetail() {
               <div className="mt-3 flex flex-wrap gap-2">
                 {anime.genres.map((g) => (
                   <Link key={g} to={`/anime?q=${encodeURIComponent(g)}`}
-                    className="rounded-full border border-white/15 bg-black/35 px-3 py-1 text-xs font-semibold text-zinc-200 backdrop-blur transition hover:border-violet2/60 hover:bg-violet2/25">
+                    className="rounded-full border border-white/15 bg-black/35 px-3 py-1 text-xs font-semibold text-zinc-200 transition hover:border-violet2/60 hover:bg-violet2/25">
                     {g}
                   </Link>
                 ))}

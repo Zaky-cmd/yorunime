@@ -194,7 +194,7 @@ export default function ReadComic() {
           <div className="mx-auto transition-[max-width] duration-300"
             style={{ maxWidth: `${Math.round(48 * (zoom / 100))}rem` }}>
             {images.map((src, i) => (
-              <SafeImage key={`${src}-${i}`} src={src} alt={`Halaman ${i + 1}`}
+              <SafeImage key={`${src}-${i}`} src={src} alt={`Halaman ${i + 1}`} width={900} quality={82}
                 loading={i < 3 ? 'eager' : 'lazy'}
                 className="block w-full"
                 fallback={<div className="flex aspect-[2/3] w-full items-center justify-center bg-panel text-sm text-zinc-500">Halaman {i + 1} belum bisa dimuat</div>} />
@@ -211,7 +211,7 @@ export default function ReadComic() {
                 transition={{ duration: 0.22 }}
                 onClick={(e) => e.stopPropagation()}
               >
-                <SafeImage src={images[pageIndex]} alt={`Halaman ${pageIndex + 1}`} loading="eager"
+                <SafeImage src={images[pageIndex]} alt={`Halaman ${pageIndex + 1}`} loading="eager" width={900} quality={82}
                   className="max-h-[calc(100vh-9rem)] w-auto max-w-full object-contain"
                   fallback={<div className="flex aspect-[2/3] h-[60vh] items-center justify-center bg-panel px-6 text-sm text-zinc-500">Halaman ini belum bisa dimuat</div>} />
               </motion.div>

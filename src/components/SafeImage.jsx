@@ -29,12 +29,12 @@ import { useEffect, useRef, useState } from 'react';
  */
 
 const STREAM_HOST = 'anime.haidarxd.my.id';
-const ROUTE_KEY = 'yorunime-image-route';
-const MAX_CONCURRENT = 4;
-const ATTEMPT_TIMEOUT_MS = 12000;
-const RETRY_DELAY_MS = 4000;
+const ROUTE_KEY = 'yorunime-image-route-v2';
+const MAX_CONCURRENT = 8;
+const ATTEMPT_TIMEOUT_MS = 8000;
+const RETRY_DELAY_MS = 2500;
 
-function imageRoutes(src) {
+function imageRoutes(src, width = 360, quality = 78) {
   if (!src || typeof src !== 'string') return [];
   let url;
   try {
@@ -42,22 +42,28 @@ function imageRoutes(src) {
   } catch {
     return [{ src, referrerPolicy: 'no-referrer' }];
   }
+  const weserv = `https://images.weserv.nl/?url=${encodeURIComponent(`ssl:${url.hostname}${url.pathname}${url.search}`)}&w=${width}&output=webp&q=${quality}`;
   if (url.hostname !== STREAM_HOST || !url.pathname.startsWith('/stream/')) {
-    return [{ src, referrerPolicy: 'no-referrer' }];
+    return [
+      { src: weserv, referrerPolicy: 'no-referrer' },
+      { src, referrerPolicy: 'no-referrer' },
+    ];
   }
-  const weserv = `https://images.weserv.nl/?url=${encodeURIComponent(`ssl:${url.hostname}${url.pathname}`)}`;
+  // Direct /stream/ terbukti 403 di live: jangan hukum tiap gambar dengan
+  // dua kegagalan yang sudah diketahui. Weserv (varian kecil webp) duluan,
+  // direct tetap jadi fallback terakhir bila proxy ikut tumbang.
   return [
-    { src, referrerPolicy: undefined },
-    { src, referrerPolicy: 'no-referrer' },
     { src: weserv, referrerPolicy: 'no-referrer' },
     { src: `https://corsproxy.link/?url=${encodeURIComponent(src)}`, referrerPolicy: 'no-referrer' },
     { src: `https://api.allorigins.win/raw?url=${encodeURIComponent(src)}`, referrerPolicy: 'no-referrer' },
+    { src, referrerPolicy: 'no-referrer' },
+    { src, referrerPolicy: undefined },
   ];
 }
 
 let preferredRoute = (() => {
   try {
-    const saved = Number(sessionStorage.getItem(ROUTE_KEY));
+    const saved = Number(localStorage.getItem(ROUTE_KEY));
     return Number.isInteger(saved) && saved > 0 ? saved : 0;
   } catch {
     return 0;
@@ -68,7 +74,7 @@ function rememberRoute(index) {
   if (index === preferredRoute) return;
   preferredRoute = index;
   try {
-    sessionStorage.setItem(ROUTE_KEY, String(index));
+    localStorage.setItem(ROUTE_KEY, String(index));
   } catch {
     /* abaikan */
   }
@@ -100,9 +106,11 @@ function pump() {
   }
 }
 
-function enqueue(task) {
+function enqueue(task, priority = false) {
   return new Promise((resolve) => {
-    queue.push(() => task().then(resolve, () => resolve(null)));
+    const job = () => task().then(resolve, () => resolve(null));
+    if (priority) queue.unshift(job);
+    else queue.push(job);
     pump();
   });
 }
@@ -127,20 +135,20 @@ function tryLoad(route) {
   });
 }
 
-async function resolveCandidates(candidates) {
+async function resolveCandidates(candidates, width, quality) {
   for (const candidate of candidates) {
-    const cached = successCache.get(candidate);
+    const cached = successCache.get(`${width}|${candidate}`);
     if (cached) return cached;
   }
   for (const candidate of candidates) {
-    const routes = imageRoutes(candidate);
+    const routes = imageRoutes(candidate, width, quality);
     const order = routes.map((_, i) => (preferredRoute + i) % Math.max(routes.length, 1));
     for (const routeIndex of order) {
       const route = routes[routeIndex];
       // eslint-disable-next-line no-await-in-loop
       if (await tryLoad(route)) {
         rememberRoute(routeIndex);
-        successCache.set(candidate, route);
+        successCache.set(`${width}|${candidate}`, route);
         return route;
       }
     }
@@ -148,12 +156,13 @@ async function resolveCandidates(candidates) {
   return null;
 }
 
-function loadImage(candidates) {
-  const key = candidates.join('|');
+function loadImage(candidates, width, quality, priority) {
+  const key = `${width}|${candidates.join('|')}`;
   if (!inflight.has(key)) {
     inflight.set(
       key,
-      enqueue(() => resolveCandidates(candidates)).finally(() => inflight.delete(key)),
+      enqueue(() => resolveCandidates(candidates, width, quality), priority)
+        .finally(() => inflight.delete(key)),
     );
   }
   return inflight.get(key);
@@ -168,12 +177,14 @@ export default function SafeImage({
   loading = 'lazy',
   fallback = null,
   onClick,
+  width = 360,
+  quality = 78,
 }) {
   const candidates = (Array.isArray(src) ? src : [src]).filter(Boolean);
   const candidatesKey = candidates.join('|');
   const [route, setRoute] = useState(() => {
     for (const candidate of candidates) {
-      const cached = successCache.get(candidate);
+      const cached = successCache.get(`${width}|${candidate}`);
       if (cached) return cached;
     }
     return null;
@@ -185,7 +196,7 @@ export default function SafeImage({
   useEffect(() => {
     setRoute(() => {
       for (const candidate of candidatesKey.split('|')) {
-        const cached = successCache.get(candidate);
+        const cached = successCache.get(`${width}|${candidate}`);
         if (cached) return cached;
       }
       return null;
@@ -209,7 +220,7 @@ export default function SafeImage({
           observer.disconnect();
         }
       },
-      { rootMargin: '600px 600px' },
+      { rootMargin: '400px 400px' },
     );
     observer.observe(el);
     return () => observer.disconnect();
@@ -220,7 +231,7 @@ export default function SafeImage({
     let cancelled = false;
     let retryTimer;
     const attempt = (isRetry) => {
-      loadImage(candidates).then((result) => {
+      loadImage(candidates, width, quality, loading === 'eager').then((result) => {
         if (cancelled) return;
         if (result) {
           setRoute(result);
@@ -245,7 +256,7 @@ export default function SafeImage({
       <div
         ref={holderRef}
         aria-hidden="true"
-        className={`${className} min-h-16 animate-pulse bg-panel`}
+        className={`${className} min-h-16 bg-panel`}
       />
     );
   }
@@ -254,6 +265,8 @@ export default function SafeImage({
       src={route.src}
       alt={alt}
       loading={loading}
+      decoding="async"
+      fetchPriority={loading === 'eager' ? 'high' : 'auto'}
       referrerPolicy={route.referrerPolicy}
       onClick={onClick}
       className={className}

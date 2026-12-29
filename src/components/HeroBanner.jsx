@@ -29,13 +29,13 @@ export default function HeroBanner({ items }) {
         <AnimatePresence mode="popLayout">
           <motion.div
             key={current.id}
-            initial={{ opacity: 0, scale: reduced ? 1 : 1.06 }}
-            animate={{ opacity: 1, scale: 1 }}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.8, ease: [0.22, 1, 0.36, 1] }}
             className="absolute inset-0"
           >
-            <SafeImage src={[current.cover, current.poster]} alt="" loading="eager"
+            <SafeImage src={[current.cover, current.poster]} alt="" loading="eager" width={960}
               className="h-full w-full object-cover" />
           </motion.div>
         </AnimatePresence>
@@ -48,7 +48,7 @@ export default function HeroBanner({ items }) {
             initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5 }}
             className="hidden w-36 shrink-0 overflow-hidden rounded-2xl border border-white/15 shadow-card md:block lg:w-44"
           >
-            <SafeImage src={[current.poster, current.cover]} alt={current.title} loading="eager"
+            <SafeImage src={[current.poster, current.cover]} alt={current.title} loading="eager" width={360}
               className="aspect-[2/3] w-full object-cover" />
           </motion.div>
           <AnimatePresence mode="wait">
@@ -63,7 +63,7 @@ export default function HeroBanner({ items }) {
                 {current.title}
               </h1>
               <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm text-zinc-300">
-                {current.type && <span className="rounded-md bg-white/12 px-2 py-0.5 font-semibold backdrop-blur">{current.type}</span>}
+                {current.type && <span className="rounded-md bg-white/12 px-2 py-0.5 font-semibold">{current.type}</span>}
                 {statusLabel(current.status) && <span>{statusLabel(current.status)}</span>}
                 {current.year && <span className="flex items-center gap-1"><CalendarDays className="h-4 w-4" />{current.year}</span>}
                 {compact(current.views) && <span className="flex items-center gap-1"><Eye className="h-4 w-4" />{`${compact(current.views)} ditonton`}</span>}

@@ -75,7 +75,7 @@ export default function Layout() {
 
       {/* Header mobile ringkas (bukan navbar besar) */}
       {!immersive && (
-        <header className="sticky top-0 z-40 flex items-center justify-between bg-ink/75 px-4 py-3 backdrop-blur-xl lg:hidden">
+        <header className="sticky top-0 z-40 flex items-center justify-between bg-ink/95 px-4 py-3 lg:hidden">
           <Logo />
           <button onClick={() => navigate('/cari')} aria-label="Cari"
             className="glass flex h-10 w-10 items-center justify-center rounded-full text-zinc-200 active:scale-95">
@@ -88,9 +88,9 @@ export default function Layout() {
         <AnimatePresence mode="wait">
           <motion.div
             key={location.pathname.split('/').slice(0, 2).join('/')}
-            initial={{ opacity: 0, y: 14 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -8 }}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
             transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
           >
             <Outlet />
