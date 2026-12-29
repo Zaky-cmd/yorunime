@@ -3,8 +3,7 @@ import {
   BookOpen, Bookmark, Check, Clapperboard, Database, History, MoonStar,
   Search, Server, ToggleLeft, ToggleRight, Trash2, UserRound,
 } from 'lucide-react';
-import { APP_NAME, API_BASE_URL, API_NAME, API_RATE_LIMIT_LABEL } from '../config';
-import { getActiveRouteLabel, onRouteChange } from '../services/api';
+import { APP_NAME, API_NAME } from '../config';
 import { useLibrary } from '../context/LibraryContext';
 
 function StatCard({ icon: Icon, label, value }) {
@@ -25,10 +24,8 @@ export default function Profile() {
     settings, updateSettings, clearAll, showToast,
   } = useLibrary();
   const [name, setName] = useState(settings.displayName || '');
-  const [route, setRoute] = useState(getActiveRouteLabel());
   const [confirming, setConfirming] = useState(null);
 
-  useEffect(() => onRouteChange(setRoute), []);
   useEffect(() => { setName(settings.displayName || ''); }, [settings.displayName]);
 
   const animeBookmarks = bookmarks.filter((b) => b.kind === 'anime').length;
@@ -38,7 +35,7 @@ export default function Profile() {
 
   const dangerActions = [
     { id: 'bookmarks', label: 'Hapus semua bookmark', desc: `${bookmarks.length} item di Koleksi Gue` },
-    { id: 'history', label: 'Hapus riwayat nonton & baca', desc: `${watchHistory.length + readHistory.length} catatan riwayat` },
+    { id: 'history', label: 'Hapus riwayat nonton & baca', desc: `${episodesWatched + chaptersRead} catatan riwayat` },
     { id: 'search', label: 'Hapus riwayat pencarian', desc: `${searchHistory.length} kata kunci tersimpan` },
   ];
 
@@ -54,7 +51,7 @@ export default function Profile() {
               {settings.displayName || 'Penonton Setia'}
             </h1>
             <p className="text-sm text-zinc-400">
-              Profil lokal {APP_NAME} — tanpa akun, data nempel di perangkat ini.
+              {`Profil lokal ${APP_NAME} — tanpa akun, data nempel di perangkat ini.`}
             </p>
           </div>
         </div>
@@ -134,33 +131,20 @@ export default function Profile() {
 
       <section className="glass mt-6 rounded-3xl p-5 sm:p-6">
         <h2 className="flex items-center gap-2 text-lg font-extrabold">
-          <Server className="h-5 w-5 text-electric" /> Info API & Koneksi
+          <Server className="h-5 w-5 text-electric" /> Tentang {APP_NAME}
         </h2>
         <dl className="mt-4 space-y-2.5 text-sm">
           <div className="flex flex-wrap justify-between gap-2">
             <dt className="text-zinc-500">Sumber data</dt>
-            <dd className="font-semibold">{API_NAME} (Animekompi + BacaKomik)</dd>
-          </div>
-          <div className="flex flex-wrap justify-between gap-2">
-            <dt className="text-zinc-500">Base URL</dt>
-            <dd className="break-all font-mono text-xs text-zinc-300">{API_BASE_URL}</dd>
-          </div>
-          <div className="flex flex-wrap justify-between gap-2">
-            <dt className="text-zinc-500">Jalur koneksi aktif</dt>
-            <dd className="font-semibold text-electric">{route}</dd>
-          </div>
-          <div className="flex flex-wrap justify-between gap-2">
-            <dt className="text-zinc-500">Batas request API</dt>
-            <dd className="font-semibold">{API_RATE_LIMIT_LABEL}</dd>
+            <dd className="font-semibold">{API_NAME}</dd>
           </div>
           <div className="flex flex-wrap justify-between gap-2">
             <dt className="flex items-center gap-1.5 text-zinc-500"><Database className="h-4 w-4" /> Penyimpanan</dt>
-            <dd className="font-semibold">localStorage perangkat ini</dd>
+            <dd className="font-semibold">Di perangkat ini</dd>
           </div>
         </dl>
         <p className="mt-4 text-xs leading-relaxed text-zinc-500">
-          Aplikasi nyoba koneksi langsung dulu. Kalau jaringan/browser ngeblokir (CORS),
-          otomatis pindah ke proxy cadangan buat data publik yang sama — lo nggak perlu ngapa-ngapain.
+          Bookmark, riwayat, dan pengaturan tersimpan lokal di perangkat lo, tanpa akun.
         </p>
       </section>
 

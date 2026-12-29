@@ -33,7 +33,7 @@ function BookmarkButton({ item }) {
       title={saved ? 'Hapus dari Koleksi Gue' : 'Tambahin ke favorit'}
       onClick={(e) => { e.preventDefault(); e.stopPropagation(); toggleBookmark(item); }}
       className={`absolute right-2 top-2 z-10 flex h-8 w-8 items-center justify-center rounded-full transition active:scale-90 ${
-        saved ? 'bg-violet2 text-white shadow-glow' : 'bg-black/55 text-white opacity-0 hover:bg-violet2 group-hover:opacity-100 focus:opacity-100 max-lg:opacity-100'
+        saved ? 'bg-violet2 text-white shadow-glow' : 'bg-black/60 text-white opacity-70 hover:bg-violet2 hover:opacity-100 group-hover:opacity-100 focus:opacity-100 max-lg:opacity-80'
       }`}
     >
       {saved ? <BookmarkCheck className="h-4 w-4" /> : <Bookmark className="h-4 w-4" />}

@@ -29,8 +29,8 @@ function Select({ label, value, onChange, options, placeholder }) {
   return (
     <label className="relative block">
       <span className="sr-only">{label}</span>
-      <select value={value} onChange={(e) => onChange(e.target.value)} aria-label={label}
-        className="w-full appearance-none rounded-2xl border border-white/[0.08] bg-panel py-2.5 pl-3.5 pr-9 text-sm font-medium text-zinc-200 outline-none transition focus:border-violet2/60">
+      <select value={value} onChange={(e) => onChange(e.target.value)} aria-label={label} title={label}
+        className="w-full appearance-none truncate rounded-2xl border border-white/[0.08] bg-panel py-2.5 pl-3.5 pr-9 text-sm font-medium text-zinc-200 outline-none transition focus:border-violet2/60">
         <option value="">{placeholder}</option>
         {options.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
       </select>
@@ -41,7 +41,9 @@ function Select({ label, value, onChange, options, placeholder }) {
 
 export default function Anime() {
   const [params, setParams] = useSearchParams();
-  const tab = params.get('tab') || 'jelajah';
+  // Tab aktif dari state lokal (satu saja, langsung berubah saat diklik
+  // walau data tab baru masih loading), URL mengikuti.
+  const [tab, setTabState] = useState(params.get('tab') || 'jelajah');
   const [query, setQuery] = useState(params.get('q') || '');
   const debouncedQuery = useDebouncedValue(query, 450);
   const [genre, setGenre] = useState(params.get('genre') || '');
@@ -55,7 +57,8 @@ export default function Anime() {
   const [items, setItems] = useState([]);
   const [loadingMore, setLoadingMore] = useState(false);
   const [hasMore, setHasMore] = useState(true);
-  const [day, setDay] = useState('SEMUA');
+  const todayName = ['MINGGU', 'SENIN', 'SELASA', 'RABU', 'KAMIS', 'JUMAT', 'SABTU'][new Date().getDay()];
+  const [day, setDay] = useState(todayName);
 
   const genres = useApi(() => api.animeGenres(), []);
   const studios = useApi(() => api.animeStudios(), []);
@@ -116,7 +119,7 @@ export default function Anime() {
     return groups;
   }, [genres.data]);
 
-  const setTab = (t) => setParams(t === 'jelajah' ? {} : { tab: t });
+  const setTab = (t) => { setTabState(t); setParams(t === 'jelajah' ? {} : { tab: t }); };
 
   return (
     <div>
@@ -132,7 +135,7 @@ export default function Anime() {
         </div>
         <div className="glass no-scrollbar -mx-4 flex max-w-full gap-1 overflow-x-auto rounded-full p-1 sm:mx-0" role="tablist" aria-label="Kategori anime">
           {CATEGORIES.map(({ id, label }) => (
-            <button key={id} role="tab" aria-selected={tab === id} onClick={() => setTab(id)}
+            <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)}
               className={`flex shrink-0 items-center gap-1.5 rounded-full px-4 py-2 text-sm font-semibold transition ${tab === id ? 'bg-violet2 text-white shadow-glow' : 'text-zinc-400 hover:text-white'}`}>
               {id === 'jelajah' ? <Compass className="h-4 w-4" /> : id === 'jadwal' ? <CalendarDays className="h-4 w-4" /> : null} {label}
             </button>
@@ -144,11 +147,11 @@ export default function Anime() {
         <div className="mt-7">
           <div className="no-scrollbar -mx-4 flex gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:px-0">
             {DAYS.map((d) => (
-              <button key={d} onClick={() => setDay(d)}
+              <button key={d} type="button" onClick={() => setDay(d)} aria-pressed={day === d}
                 className={`shrink-0 rounded-full px-4 py-2 text-sm font-semibold capitalize transition active:scale-95 ${
                   day === d ? 'bg-violet2 text-white shadow-glow' : 'border border-white/[0.08] bg-white/[0.03] text-zinc-400 hover:text-white'
                 }`}>
-                {d.toLowerCase()}
+                {d.toLowerCase()}{d === todayName ? ' (hari ini)' : ''}
               </button>
             ))}
           </div>
@@ -156,7 +159,9 @@ export default function Anime() {
           {schedule.error && !schedule.loading && <div className="mt-8"><ErrorState onRetry={schedule.retry} /></div>}
           {schedule.data?.map((group) => (
             <section key={group.day} className="mt-10">
-              <h2 className="mb-4 text-lg font-extrabold capitalize">{group.day.toLowerCase()}</h2>
+              <h2 className="mb-4 text-lg font-extrabold capitalize">
+                {group.day.toLowerCase()}{group.day === todayName && <span className="ml-2 rounded-full bg-violet2 px-2.5 py-0.5 align-middle text-[11px] font-bold uppercase tracking-wide text-white">Hari ini</span>}
+              </h2>
               {group.items.length ? (
                 <div className="grid grid-cols-3 gap-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-7">
                   {group.items.map((a) => <AnimeCard key={a.id} anime={a} fluid />)}
@@ -222,10 +227,10 @@ export default function Anime() {
           {Object.keys(genreGroups).length > 0 && !hasFilters && (
             <section className="mt-8">
               <h2 className="mb-3 text-base font-extrabold">Jelajah per Genre</h2>
-              <div className="flex flex-wrap gap-2">
-                {(genres.data || []).slice(0, 28).map((g) => (
+              <div className="no-scrollbar -mx-4 flex gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:px-0">
+                {(genres.data || []).map((g) => (
                   <button key={g.id} onClick={() => setGenre(g.id)}
-                    className="rounded-full border border-white/[0.08] bg-white/[0.03] px-3.5 py-1.5 text-sm font-medium text-zinc-300 transition hover:border-violet2/60 hover:bg-violet2/15 hover:text-white active:scale-95">
+                    className="shrink-0 whitespace-nowrap rounded-full border border-white/[0.08] bg-white/[0.03] px-3.5 py-1.5 text-sm font-medium text-zinc-300 transition hover:border-violet2/60 hover:bg-violet2/15 hover:text-white active:scale-95">
                     {g.name}
                   </button>
                 ))}

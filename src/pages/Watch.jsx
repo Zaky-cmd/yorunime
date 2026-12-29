@@ -2,12 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   Bookmark, BookmarkCheck, ChevronLeft, Download, ListVideo, MonitorPlay,
-  RectangleHorizontal, Server, SkipBack, SkipForward, ToggleLeft, ToggleRight,
+  Play, RectangleHorizontal, Server, SkipBack, SkipForward, ToggleLeft, ToggleRight,
 } from 'lucide-react';
 import { api, cacheKey, peekCache } from '../services/api';
 import { useApi } from '../hooks/useApi';
 import { useLibrary } from '../context/LibraryContext';
 import VideoPlayer from '../components/VideoPlayer';
+import { PosterImage } from '../components/Cards';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { ErrorState } from '../components/States';
 
 // Sanka Vollerei: server direct + embed yang berhasil di-resolve diputar
@@ -23,6 +25,7 @@ export default function Watch() {
   const [playNonce, setPlayNonce] = useState(0);
   const fatalRef = useRef(0);
   const [theater, setTheater] = useState(false);
+  const [embedStarted, setEmbedStarted] = useState(false);
   const playerRef = useRef(null);
   const resumeRef = useRef(0);
 
@@ -45,13 +48,20 @@ export default function Watch() {
   const downloads = streamData?.downloads || [];
   const pickDefaultServer = () => {
     if (!servers.length) return null;
+    // Server custom terakhir yang terbukti berputar di perangkat ini
+    // jadi bawaan berikutnya, supaya tidak menunggu server macet dulu.
+    try {
+      const lastName = localStorage.getItem('yorunime-last-server');
+      const remembered = lastName && servers.find((srv) => srv.custom && srv.name === lastName);
+      if (remembered) return remembered;
+    } catch { /* abaikan */ }
     const pref = settings.quality;
     if (pref) {
       const byPref = servers.find((srv) => srv.quality === pref);
       if (byPref) return byPref;
     }
-    // Direct MP4/HLS sudah diurutkan duluan oleh api.js; tanpa kualitas
-    // eksplisit, server pertama adalah pilihan bawaan API.
+    // Server diurutkan api.js berdasarkan keberhasilan nyata
+    // (GDrive/Mp4upload/Premium custom duluan, Pixel direct belakangan).
     return servers[0];
   };
   const activeServer = servers.find((srv) => srv.key === serverKey) || pickDefaultServer();
@@ -59,8 +69,13 @@ export default function Watch() {
   useEffect(() => {
     setServerKey(null);
     setVideoFailed(false);
+    setEmbedStarted(false);
     fatalRef.current = 0;
   }, [episodeId]);
+
+  useEffect(() => { setEmbedStarted(false); }, [serverKey]);
+
+  useDocumentTitle(anime && current ? `${anime.title} — ${current.title}` : anime?.title);
 
   // Video direct error: pindah ke server berikutnya, baru error natural.
   const handleVideoFatal = useCallback(() => {
@@ -139,18 +154,40 @@ export default function Watch() {
         <div className="skeleton aspect-video w-full rounded-3xl" />
       ) : isEmbed(activeServer) ? (
         <div className="relative aspect-video w-full overflow-hidden rounded-3xl border border-white/[0.07] bg-black shadow-card">
-          <span className="absolute left-3 top-3 z-10 rounded-full bg-black/70 px-3 py-1 text-xs font-bold text-zinc-200">
-            Server cadangan (embed) — Skip Opening & resume tidak tersedia di sini
+          {embedStarted ? (
+            <iframe
+              key={activeServer.key}
+              src={activeServer.url}
+              title={current?.title || 'Video'}
+              // Tanpa allow-popups: popup iklan embed tidak bisa membuka tab.
+              sandbox="allow-scripts allow-same-origin allow-presentation allow-forms"
+              allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
+              allowFullScreen
+              referrerPolicy="no-referrer"
+              className="h-full w-full border-0"
+            />
+          ) : (
+            <button onClick={() => setEmbedStarted(true)} aria-label="Putar dari server cadangan"
+              className="group absolute inset-0 block h-full w-full text-left">
+              <PosterImage src={[anime?.cover, anime?.poster]} alt={anime?.title || ''} width={960}
+                className="absolute inset-0 h-full w-full object-cover opacity-70" />
+              <span className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/30 to-transparent" />
+              <span className="absolute inset-0 flex flex-col items-center justify-center gap-3 px-6 text-center">
+                <span className="flex h-[72px] w-[72px] items-center justify-center rounded-full bg-violet2 text-white shadow-glow transition group-hover:scale-105">
+                  <Play className="ml-1 h-8 w-8 fill-current" />
+                </span>
+                <span className="max-w-md text-sm font-semibold text-zinc-200">
+                  {anime?.title}{current ? ` — ${current.title}` : ''}
+                </span>
+                <span className="max-w-md text-xs text-zinc-400">
+                  Server ini hanya tersedia sebagai embed cadangan, jadi Skip Opening & resume tidak tersedia di sini.
+                </span>
+              </span>
+            </button>
+          )}
+          <span className="pointer-events-none absolute bottom-3 left-3 z-10 max-w-[80%] truncate rounded-full bg-black/70 px-3 py-1 text-[11px] font-bold text-zinc-200">
+            Server cadangan (embed)
           </span>
-          <iframe
-            key={activeServer.key}
-            src={activeServer.url}
-            title={current?.title || 'Video'}
-            allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
-            allowFullScreen
-            referrerPolicy="no-referrer"
-            className="h-full w-full border-0"
-          />
         </div>
       ) : (
         <VideoPlayer
@@ -170,6 +207,11 @@ export default function Watch() {
           onFatalError={handleVideoFatal}
           hlsHint={Boolean(activeServer.hlsHint)}
           autoSkipOpening={Boolean(settings.autoSkipOpening)}
+          initialSpeed={settings.playbackSpeed || 1}
+          onSpeedChange={(val) => updateSettings({ playbackSpeed: val })}
+          onPlaying={() => {
+            try { localStorage.setItem('yorunime-last-server', activeServer.name); } catch { /* abaikan */ }
+          }}
           onSkipOpening={() => showToast('Opening diskip, gas nonton!')}
           onStall={() => showToast('Koneksi lagi lambat, videonya lagi buffering…')}
         />

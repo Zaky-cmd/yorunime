@@ -11,6 +11,7 @@ import { PosterImage } from '../components/Cards';
 import SafeImage from '../components/SafeImage';
 import { EmptyState, ErrorState } from '../components/States';
 import { compact } from '../utils/format';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 
 export default function ComicDetail() {
   const { id } = useParams();
@@ -27,7 +28,17 @@ export default function ComicDetail() {
   const chaptersReq = useApi(() => api.comicChapters(id), [id],
     { initial: peekCache(cacheKey('comicChapters', id)) });
 
-  const comic = detail.data?.comic || fallback;
+  // Poster/cover dari kartu dipertahankan bila detail API kosong.
+  const comic = detail.data?.comic
+    ? {
+      ...fallback,
+      ...detail.data.comic,
+      poster: detail.data.comic.poster || fallback?.poster || fallback?.cover || null,
+      cover: detail.data.comic.cover || fallback?.cover || fallback?.poster || null,
+      score: detail.data.comic.score || fallback?.score || null,
+    }
+    : fallback;
+  useDocumentTitle(comic?.title);
   const chapters = useMemo(() => {
     const fromEndpoint = chaptersReq.data || [];
     const fromDetail = detail.data?.chapters || [];
@@ -84,7 +95,9 @@ export default function ComicDetail() {
           <div className="anim-fade-up min-w-0">
             <h1 className="text-3xl font-extrabold leading-tight tracking-tight sm:text-4xl">{comic.title}</h1>
             {comic.altTitle && comic.altTitle !== comic.title && (
-              <p className="mt-1 text-sm text-zinc-400">{comic.altTitle}</p>
+              <p className="mt-1 line-clamp-2 max-w-2xl text-sm text-zinc-400" title={comic.altTitle}>
+                {comic.altTitle.length > 160 ? `${comic.altTitle.slice(0, 160).trim()}…` : comic.altTitle}
+              </p>
             )}
             <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm text-zinc-300">
               {comic.type && <span className="rounded-md bg-white/12 px-2 py-0.5 font-semibold">{comic.type}</span>}
@@ -116,7 +129,7 @@ export default function ComicDetail() {
               ) : firstChapter ? (
                 <Link to={`/baca/${comic.id}/${firstChapter.id}`} state={{ comic }}
                   className="inline-flex items-center gap-2 rounded-full bg-violet2 px-6 py-3 text-sm font-bold text-white shadow-glow transition hover:bg-violet-500 active:scale-95">
-                  <BookOpen className="h-5 w-5" /> Baca Chapter {firstChapter.number || 'Pertama'}
+                  <BookOpen className="h-5 w-5" />{' '}Baca Chapter{' '}{firstChapter.number || 'Pertama'}
                 </Link>
               ) : null}
               {latestChapter && firstChapter && latestChapter.id !== firstChapter.id && (
@@ -148,7 +161,7 @@ export default function ComicDetail() {
       <section className="mt-10">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="text-lg font-extrabold">
-            Daftar Chapter
+            Daftar Chapter{' '}
             {chapters.length > 0 && <span className="ml-1 text-sm font-semibold text-zinc-500">({chapters.length} chapter)</span>}
           </h2>
           <div className="flex items-center gap-2">

@@ -28,7 +28,7 @@ export default function BookmarkPage() {
         Koleksi Gue
       </h1>
       <p className="mt-1 text-sm text-zinc-500">
-        {bookmarks.length} tersimpan • {watchHistory.length} riwayat nonton • {readHistory.length} riwayat baca.
+        {`${bookmarks.length} tersimpan • ${new Set(watchHistory.map((h) => h.animeId)).size} riwayat nonton • ${new Set(readHistory.map((h) => h.comicId)).size} riwayat baca. `}
         Semua tersimpan lokal di perangkat lo.
       </p>
 

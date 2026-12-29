@@ -38,9 +38,16 @@ export const timeAgo = (ts) => {
 };
 
 export const statusLabel = (status) => {
-  const s = String(status || '').toUpperCase();
-  if (s.includes('ONGOING') || s.includes('BERJALAN')) return 'Ongoing';
-  if (s.includes('FINISH') || s.includes('COMPLET') || s.includes('TAMAT')) return 'Tamat';
-  if (s.includes('UPCOMING') || s.includes('SOON')) return 'Segera';
-  return status ? String(status) : null;
+  const s = String(status || '').trim().toUpperCase();
+  if (!s) return null;
+  if (s.includes('ONGOING') || s.includes('BERJALAN') || s === 'AIRING') return 'Ongoing';
+  if (s === 'END' || s.includes('FINISH') || s.includes('COMPLET') || s.includes('TAMAT') || s.includes('ENDED')) return 'Tamat';
+  if (s.includes('UPCOMING') || s.includes('SOON') || s.includes('BELUM')) return 'Segera';
+  return String(status).trim();
+};
+
+// Rating selalu satu desimal koma (8,6), apa pun format dari API.
+export const ratingLabel = (v) => {
+  const n = Number(String(v ?? '').replace(',', '.'));
+  return Number.isFinite(n) && n > 0 ? n.toFixed(1).replace('.', ',') : null;
 };

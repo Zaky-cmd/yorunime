@@ -11,6 +11,7 @@ import { PosterImage } from '../components/Cards';
 import SafeImage from '../components/SafeImage';
 import { EmptyState, ErrorState } from '../components/States';
 import { compact, statusLabel } from '../utils/format';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 
 export default function AnimeDetail() {
   const { id } = useParams();
@@ -27,6 +28,7 @@ export default function AnimeDetail() {
   const episodes = useMemo(() => detail.data?.episodes || [], [detail.data]);
 
   const lastWatched = watchHistory.find((h) => h.animeId === String(id));
+  useDocumentTitle(anime?.title);
   useEffect(() => { if (anime) recordView(anime); }, [anime, recordView]);
   useEffect(() => { setVisible(60); setEpQuery(''); }, [id]);
   useEffect(() => {
@@ -107,6 +109,10 @@ export default function AnimeDetail() {
                   className="inline-flex items-center gap-2 rounded-full bg-violet2 px-6 py-3 text-sm font-bold text-white shadow-glow transition hover:bg-violet-500 active:scale-95">
                   <Play className="h-5 w-5 fill-current" /> Lanjut {lastWatched.episodeTitle}
                 </Link>
+              ) : detail.loading ? (
+                <span className="skeleton inline-flex items-center gap-2 rounded-full px-6 py-3 text-sm font-bold text-zinc-400">
+                  <Play className="h-5 w-5" /> Lagi nyiapin episode…
+                </span>
               ) : firstEpisode ? (
                 <Link to={`/nonton/${anime.id}/${firstEpisode.id}`}
                   onPointerDown={() => import('./Watch').catch(() => {})}
@@ -140,7 +146,10 @@ export default function AnimeDetail() {
       <section className="mt-10">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="text-lg font-extrabold">
-            Daftar Episode <span className="ml-1 text-sm font-semibold text-zinc-500">({detail.data?.episodeTotal ?? episodes.length} episode)</span>
+            Daftar Episode{' '}
+            <span className="ml-1 text-sm font-semibold text-zinc-500">
+              {detail.loading && episodes.length === 0 ? '(lagi dimuat…)' : `(${detail.data?.episodeTotal ?? episodes.length} episode)`}
+            </span>
           </h2>
           <div className="flex items-center gap-2">
             <label className="relative">

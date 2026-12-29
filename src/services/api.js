@@ -1,5 +1,5 @@
 import { API_BASE_URL } from '../config';
-import { cleanText } from '../utils/format';
+import { cleanText, ratingLabel, statusLabel } from '../utils/format';
 
 /**
  * API service terpusat — satu-satunya sumber data: Sanka Vollerei
@@ -199,6 +199,20 @@ export function cleanSlug(value) {
 
 /* ---------------- Normalisasi ---------------- */
 
+// Sisa teks promosi sumber ("... Rekomendasi donghua populer dari mimin
+// nih.") dibersihkan dari ekor sinopsis, isinya tidak diubah.
+const cleanSynopsis = (v) => cleanText(v || '')
+  .replace(/\s*Rekomendasi\b[^.]*\.?\s*$/i, '')
+  .trim();
+
+// Kredit author/artist dari API kadang rusak ("]DUBU ... [Add, ..."):
+// buang kurung sisa dan segmen "Add", dedupe segmen.
+const cleanCredit = (v) => {
+  const parts = cleanText(v || '').replace(/[\[\]]/g, ' ').split(',')
+    .map((s) => s.trim()).filter((s) => s && !/^add$/i.test(s));
+  return [...new Set(parts)].join(', ');
+};
+
 const names = (v) => {
   if (!v) return [];
   if (typeof v === 'string') return v.split(',').map((s) => s.trim()).filter(Boolean);
@@ -221,13 +235,13 @@ export function normalizeAnime(raw, { full = false } = {}) {
     type: raw.anime_type || raw.type || null,
     year: raw.year || null,
     day: raw.day || null,
-    status: raw.anime_status || raw.status || null,
+    status: statusLabel(raw.anime_status || raw.status),
     genres: names(raw.genres),
     studio: typeof raw.studio === 'string' ? raw.studio : raw.studio?.name || null,
     views: raw.views ?? null,
     favorites: null,
-    rating: raw.rating ?? null,
-    synopsis: full ? cleanText(raw.synopsis || '') : cleanText(raw.synopsis || '').slice(0, 320),
+    rating: ratingLabel(raw.rating),
+    synopsis: full ? cleanSynopsis(raw.synopsis) : cleanSynopsis(raw.synopsis).slice(0, 320),
     latestEpisode: isEpisodeItem && raw.episode ? `Episode ${raw.episode}` : (raw.episode && !isEpisodeItem ? null : null),
     latestEpisodeSlug: isEpisodeItem ? cleanSlug(raw.slug) : null,
     airedStart: null,
@@ -265,17 +279,17 @@ export function normalizeComic(raw, { full = false } = {}) {
     id: cleanSlug(raw.slug),
     title: cleanText(raw.title) || 'Tanpa judul',
     altTitle: cleanText(raw.otherTitle || ''),
-    score: raw.rating && raw.rating !== '-' ? String(raw.rating) : null,
+    score: ratingLabel(raw.rating),
     date: raw.date || null,
     updateDate: raw.date || null,
-    author: cleanText(raw.author || ''),
-    artist: cleanText(raw.artist || ''),
+    author: cleanCredit(raw.author),
+    artist: cleanCredit(raw.artist),
     views: null,
     poster: raw.cover || raw.thumbnail || raw.image || null,
     cover: raw.cover || raw.thumbnail || raw.image || null,
-    synopsis: full ? cleanText(raw.synopsis || '') : cleanText(raw.synopsis || '').slice(0, 320),
+    synopsis: full ? cleanSynopsis(raw.synopsis) : cleanSynopsis(raw.synopsis).slice(0, 320),
     genres: names(raw.genres?.length ? raw.genres : raw.genre),
-    status: raw.status || null,
+    status: statusLabel(raw.status),
     type: raw.type ? String(raw.type).toLowerCase() : null,
     tags: [],
     latestChapter: latestNum
@@ -403,12 +417,40 @@ const producers = {
 
   async animeGenres() {
     const data = await filterListRaw();
-    return (data.genres || []).map((g) => ({ id: g.value, name: g.name, poster: null, group: 'Genre' })).filter((g) => g.id && g.name);
+    // Genre duplikat Inggris/Indonesia dari API digabung tampilannya:
+    // satu entri per konsep, yang count-nya terbesar yang dipertahankan.
+    const ALIASES = {
+      antariksa: 'space', fantasi: 'fantasy', komedi: 'comedy', aksi: 'action',
+      petualangan: 'adventure', horor: 'horror', misteri: 'mystery',
+      romansa: 'romance', sekolah: 'school', olahraga: 'sports', musik: 'music',
+      sejarah: 'historical', militer: 'military', psikologis: 'psychological',
+      supranatural: 'supernatural', donghua: 'donghua',
+    };
+    const DROP = new Set(['hentai', 'hentong', 'batch', 'ecchi']);
+    const byConcept = new Map();
+    (data.genres || []).forEach((g) => {
+      if (!g.value || !g.name || DROP.has(g.value) || g.count === 0) return;
+      const concept = ALIASES[g.value] || g.value;
+      const prev = byConcept.get(concept);
+      if (!prev || (g.count || 0) > (prev.count || 0)) byConcept.set(concept, g);
+    });
+    return [...byConcept.values()]
+      .map((g) => ({ id: g.value, name: g.name, poster: null, group: 'Genre' }))
+      .sort((a, b) => a.name.localeCompare(b.name));
   },
 
   async animeStudios() {
     const data = await filterListRaw();
-    return (data.studios || []).map((s) => ({ id: s.value, name: s.name })).filter((s) => s.id && s.name);
+    // Saring entri yang jelas bukan studio (musim/tahun, "add some", dll).
+    const notStudio = (s) => {
+      const name = String(s.name || '').trim().toLowerCase();
+      return !name || name === 'add some' || name === 'unknown' || name === '-'
+        || /^(winter|spring|summer|fall|autumn)\s+\d{4}$/.test(name)
+        || /^\d{4}$/.test(name) || s.count === 0;
+    };
+    return (data.studios || []).filter((s) => s.value && !notStudio(s))
+      .map((s) => ({ id: s.value, name: s.name }))
+      .sort((a, b) => a.name.localeCompare(b.name));
   },
 
   async animeYears() {
@@ -497,7 +539,7 @@ const producers = {
     if (data.default_iframe && !rawServers.some((s) => s.url === data.default_iframe)) {
       rawServers.unshift({ name: 'Server Utama', url: data.default_iframe, type: 'embed', quality: null });
     }
-    const RESOLVABLE_HOSTS = ['blogger.com', 'mp4upload.com', 'minochinos.com', 'callistanise.com', 'novaplayer.top', 'short.icu'];
+    const RESOLVABLE_HOSTS = ['blogger.com', 'mp4upload.com', 'minochinos.com', 'callistanise.com', 'novaplayer.top', 'short.icu', 'mecdn.website'];
     const hostOf = (u) => { try { return new URL(u).hostname.toLowerCase(); } catch { return ''; } };
     const isResolvable = (u) => RESOLVABLE_HOSTS.some((h) => hostOf(u) === h || hostOf(u).endsWith(`.${h}`));
     const seen = new Set();
@@ -523,7 +565,9 @@ const producers = {
         expiresAt: null,
       };
       if (isPixelDirect || isFile || (srv.type === 'direct' && !isResolvable(srv.url))) {
-        servers.push({ ...base, type: 'direct', custom: true, priority: isPixelDirect ? 0 : 2, url: srv.url });
+        // Pixel direct terbukti sering macet di awal putar: diturunkan di
+        // bawah server custom yang terbukti berputar (GDrive/Mp4upload).
+        servers.push({ ...base, type: 'direct', custom: true, priority: isPixelDirect ? 5 : 2, url: srv.url });
         return;
       }
       if (isResolvable(srv.url)) {
@@ -535,7 +579,7 @@ const producers = {
           custom: true,
           resolved: true,
           hlsHint: /minochinos|callistanise|novaplayer|short\.icu/.test(host),
-          priority: /blogger|mp4upload/.test(host) ? 1 : 3,
+          priority: /blogger/.test(host) ? 0 : /mp4upload|mecdn/.test(host) ? 1 : 3,
           url: `/api/resolve?url=${encodeURIComponent(srv.url)}`,
           embedUrl: srv.url,
         });
@@ -634,14 +678,29 @@ const producers = {
 
   async comicSearch(q) {
     const json = await request(`${COMIC}/search/${enc(q)}`);
-    return mapList(json, normalizeComic);
+    const items = mapList(json, normalizeComic);
+    // Judul persis sama dengan kata kunci selalu di urutan pertama.
+    const needle = q.trim().toLowerCase();
+    return items.sort((a, b) => {
+      const rank = (t) => (t.toLowerCase() === needle ? 0 : t.toLowerCase().startsWith(needle) ? 1 : 2);
+      return rank(a.title) - rank(b.title);
+    });
   },
 
   async comicDetail(id) {
     const raw = await comicDetailRaw(id);
     const comic = normalizeComic({ ...raw, slug: cleanSlug(raw.slug) || cleanSlug(id) }, { full: true });
+    // Chapter duplikat (nomor sama dari API) didedupe: satu entri per
+    // nomor, yang pertama dari daftar API (terbaru) yang dipertahankan.
+    const seenChapter = new Set();
     const chapters = (Array.isArray(raw.chapters) ? raw.chapters : [])
       .map(normalizeChapter).filter(Boolean)
+      .filter((c) => {
+        const key = c.number ? `n:${c.number}` : `id:${c.id}`;
+        if (seenChapter.has(key)) return false;
+        seenChapter.add(key);
+        return true;
+      })
       .sort((a, b) => (parseFloat(a.number) || 0) - (parseFloat(b.number) || 0));
     if (comic && chapters.length) {
       comic.firstChapter = chapters[0];

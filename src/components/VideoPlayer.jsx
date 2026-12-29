@@ -13,7 +13,7 @@ const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
  * Sumber embed/iframe ditangani di halaman Watch.
  */
 const VideoPlayer = forwardRef(function VideoPlayer(
-  { src, poster, startAt = 0, onProgress, onEnded, onNext, onPrev, hasNext, hasPrev, theater, onStall, fallbackSrc, onFatalError, hlsHint = false, autoSkipOpening = false, onSkipOpening, reloadNonce = 0 },
+  { src, poster, startAt = 0, onProgress, onEnded, onNext, onPrev, hasNext, hasPrev, theater, onStall, fallbackSrc, onFatalError, hlsHint = false, autoSkipOpening = false, onSkipOpening, reloadNonce = 0, initialSpeed = 1, onSpeedChange, onPlaying },
   ref,
 ) {
   const videoRef = useRef(null);
@@ -26,7 +26,7 @@ const VideoPlayer = forwardRef(function VideoPlayer(
   const [duration, setDuration] = useState(0);
   const [volume, setVolume] = useState(1);
   const [muted, setMuted] = useState(false);
-  const [speed, setSpeed] = useState(1);
+  const [speed, setSpeed] = useState(initialSpeed || 1);
   const [showControls, setShowControls] = useState(true);
   const [fullscreen, setFullscreen] = useState(false);
   const [flash, setFlash] = useState(null);
@@ -155,7 +155,11 @@ const VideoPlayer = forwardRef(function VideoPlayer(
 
   const seekBy = useCallback((delta) => {
     const v = videoRef.current;
-    if (v) v.currentTime = Math.min(Math.max(0, v.currentTime + delta), v.duration || 0);
+    if (v) {
+      const target = Math.min(Math.max(0, v.currentTime + delta), v.duration || Infinity);
+      v.currentTime = target;
+      setTime(target); // indikator waktu langsung diperbarui (optimistic)
+    }
     pokeControls();
   }, [pokeControls]);
 
@@ -230,7 +234,7 @@ const VideoPlayer = forwardRef(function VideoPlayer(
         onPlay={() => { setPlaying(true); pokeControls(); }}
         onPause={() => { setPlaying(false); setShowControls(true); }}
         onWaiting={() => setWaiting(true)}
-        onPlaying={() => { setWaiting(false); setHasPlayed(true); }}
+        onPlaying={() => { setWaiting(false); setHasPlayed(true); onPlaying?.(); }}
         onCanPlay={() => setWaiting(false)}
         onDurationChange={(e) => setDuration(e.target.duration || 0)}
         onTimeUpdate={(e) => {
@@ -352,6 +356,7 @@ const VideoPlayer = forwardRef(function VideoPlayer(
                 onChange={(e) => {
                   const val = Number(e.target.value);
                   setSpeed(val);
+                  onSpeedChange?.(val);
                   if (videoRef.current) videoRef.current.playbackRate = val;
                 }}>
                 {SPEEDS.map((s) => <option key={s} value={s}>{s}x</option>)}

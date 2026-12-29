@@ -13,7 +13,30 @@ const EMBED_HOSTS = [
   'callistanise.com',
   'novaplayer.top',
   'short.icu',
+  // Donghua: Premium (vip69.mecdn.website, JWPlayer HLS ter-obfuscate).
+  // OK.ru tidak dimasukkan: halaman embed-nya tidak memuat file media
+  // yang bisa diekstrak, jadi tetap embed cadangan.
+  'mecdn.website',
 ];
+
+// Halaman Premium menyembunyikan setup JWPlayer dalam JS ter-pack
+// (eval(function(p,a,c,k,e,d)...)). Unpack tanpa eval: ganti token
+// base-a dengan kamus katanya, lalu ekstrak media dari hasil unpack.
+function unpackPacked(html) {
+  const m = html.match(/eval\(function\(p,a,c,k,e,d\)\{[\s\S]*?\}\('([\s\S]*?)',(\d+),(\d+),'([^']*)'\.split\('\|'\)/);
+  if (!m) return '';
+  const [, payload, radixRaw, countRaw, wordsRaw] = m;
+  const radix = parseInt(radixRaw, 10);
+  const count = parseInt(countRaw, 10);
+  const words = wordsRaw.split('|');
+  const chars = '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  const encode = (n) => (n >= radix ? encode(Math.floor(n / radix)) : '') + chars[n % radix];
+  let out = payload.replace(/\\'/g, "'");
+  for (let i = count - 1; i >= 0; i -= 1) {
+    if (words[i]) out = out.replace(new RegExp(`\\b${encode(i)}\\b`, 'g'), words[i]);
+  }
+  return out;
+}
 
 const UA = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Mobile Safari/537.36';
 
@@ -40,7 +63,7 @@ function decodeHtml(text) {
 }
 
 function extractMedia(html, embedUrl) {
-  const text = decodeHtml(html);
+  const text = `${decodeHtml(html)}\n${unpackPacked(html)}`;
   const found = [];
   const push = (raw, score) => {
     if (!raw) return;
@@ -188,7 +211,7 @@ export default async function handler(req, res) {
     try { media = new URL(String(req.query.media)); } catch { res.status(400).send('URL media tidak valid.'); return; }
     const hlsHost = String(req.query.hlsHost || '').toLowerCase();
     if (!isPublicHttps(media) || media.hostname.toLowerCase() !== hlsHost
-      || !/\.(m3u8|ts|m4s|mp4|key|aac)(\?|$)/i.test(media.href)) {
+      || !/\.(m3u8|ts|m4s|mp4|key|aac|tar)(\?|$)/i.test(media.href)) {
       res.status(400).send('URL media tidak diizinkan.');
       return;
     }

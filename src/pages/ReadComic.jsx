@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
-  BookOpen, ChevronLeft, ChevronRight, Columns2, ListOrdered, Maximize,
+  BookOpen, ChevronLeft, ChevronRight, Columns2, ListOrdered, Loader2, Maximize,
   Minimize, Rows3, X, ZoomIn, ZoomOut,
 } from 'lucide-react';
 import { api } from '../services/api';
@@ -10,6 +10,7 @@ import { useApi } from '../hooks/useApi';
 import { useLibrary } from '../context/LibraryContext';
 import { EmptyState, ErrorState } from '../components/States';
 import SafeImage from '../components/SafeImage';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 
 export default function ReadComic() {
   const { comicId, chapterId } = useParams();
@@ -22,6 +23,7 @@ export default function ReadComic() {
   const [listOpen, setListOpen] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const [pageIndex, setPageIndex] = useState(0);
+  const [scrollPct, setScrollPct] = useState(0);
   const scrollRef = useRef(null);
   const restoredRef = useRef(false);
   const saveTimer = useRef(null);
@@ -48,6 +50,7 @@ export default function ReadComic() {
       ? chapters.find((c) => parseFloat(c.number) > currentNumber) || null
       : null);
   const images = read.data?.images || [];
+  useDocumentTitle(comic ? `${comic.title} — ${current.name}` : current.name);
 
   useEffect(() => {
     const onFs = () => setFullscreen(Boolean(document.fullscreenElement));
@@ -82,12 +85,27 @@ export default function ReadComic() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [comic?.id, images.length]);
 
+  // Indikator halaman vertikal: halaman yang sedang terlihat di viewport.
+  useEffect(() => {
+    if (mode !== 'vertical' || !images.length) return undefined;
+    const els = document.querySelectorAll('[data-reader-page]');
+    if (!els.length) return undefined;
+    const io = new IntersectionObserver((entries) => {
+      entries.forEach((en) => {
+        if (en.isIntersecting) setPageIndex(Number(en.target.dataset.readerPage) || 0);
+      });
+    }, { rootMargin: '-45% 0px -45% 0px' });
+    els.forEach((el) => io.observe(el));
+    return () => io.disconnect();
+  }, [mode, images.length, chapterId]);
+
   // Progress scroll vertikal
   useEffect(() => {
     if (mode !== 'vertical') return undefined;
     const onScroll = () => {
       const max = document.documentElement.scrollHeight - window.innerHeight;
       const pct = max > 0 ? (window.scrollY / max) * 100 : 0;
+      setScrollPct(pct);
       clearTimeout(saveTimer.current);
       saveTimer.current = setTimeout(() => saveProgress(pct), 600);
     };
@@ -119,7 +137,7 @@ export default function ReadComic() {
       {/* Progress bar atas */}
       <div className={`fixed inset-x-0 top-0 z-[60] h-1 bg-white/10 ${barOffset}`}>
         <div className="h-full bg-violet2 transition-all duration-300"
-          style={{ width: `${mode === 'horizontal' ? horizontalProgress : 0}%` }} />
+          style={{ width: `${mode === 'horizontal' ? horizontalProgress : scrollPct}%` }} />
       </div>
 
       <AnimatePresence>
@@ -135,8 +153,8 @@ export default function ReadComic() {
             </button>
             <div className="min-w-0 flex-1 text-center">
               <p className="truncate text-sm font-bold">{current.name}</p>
-              {mode === 'horizontal' && images.length > 0 && (
-                <p className="text-[11px] text-zinc-500">Halaman {pageIndex + 1} dari {images.length}</p>
+              {images.length > 0 && (
+                <p className="text-[11px] text-zinc-500">Halaman {Math.min(pageIndex + 1, images.length)} dari {images.length}</p>
               )}
             </div>
             <div className="flex items-center gap-1">
@@ -146,7 +164,7 @@ export default function ReadComic() {
                 className="flex h-9 w-9 items-center justify-center rounded-full text-zinc-200 transition hover:bg-white/10 active:scale-90">
                 {mode === 'vertical' ? <Columns2 className="h-5 w-5" /> : <Rows3 className="h-5 w-5" />}
               </button>
-              {mode === 'vertical' && (
+              {(
                 <>
                   <button onClick={() => setZoom(zoom - 10)} aria-label="Perkecil"
                     className="hidden h-9 w-9 items-center justify-center rounded-full text-zinc-200 transition hover:bg-white/10 active:scale-90 sm:flex">
@@ -178,7 +196,9 @@ export default function ReadComic() {
       <div ref={scrollRef} className="min-h-screen bg-black pt-16" onClick={() => setControlsVisible((v) => !v)}>
         {read.loading && (
           <div className="mx-auto max-w-3xl px-4 py-10">
-            <p className="mb-5 text-center text-sm text-zinc-400">Lagi nyiapin halamannya buat lo…</p>
+            <p className="mb-5 flex items-center justify-center gap-2 text-center text-sm font-semibold text-zinc-300">
+              <Loader2 className="h-5 w-5 animate-spin text-electric" /> Lagi nyiapin halamannya buat lo…
+            </p>
             {Array.from({ length: 4 }).map((_, i) => (
               <div key={i} className="skeleton mb-3 aspect-[3/4] w-full rounded-xl" />
             ))}
@@ -200,16 +220,18 @@ export default function ReadComic() {
           <div className="mx-auto transition-[max-width] duration-300"
             style={{ maxWidth: `${Math.round(48 * (zoom / 100))}rem` }}>
             {images.map((src, i) => (
-              <SafeImage key={`${src}-${i}`} src={src} alt={`Halaman ${i + 1}`} width={900} quality={82}
-                loading={i < 3 ? 'eager' : 'lazy'}
-                className="block w-full"
-                fallback={<div className="flex aspect-[2/3] w-full items-center justify-center bg-panel text-sm text-zinc-500">Halaman {i + 1} belum bisa dimuat</div>} />
+              <div key={`${src}-${i}`} data-reader-page={i}>
+                <SafeImage src={src} alt={`Halaman ${i + 1}`} width={900} quality={82}
+                  loading={i < 3 ? 'eager' : 'lazy'}
+                  className="block w-full"
+                  fallback={<div className="flex aspect-[2/3] w-full items-center justify-center bg-panel text-sm text-zinc-500">Halaman {i + 1} belum bisa dimuat</div>} />
+              </div>
             ))}
           </div>
         )}
 
         {images.length > 0 && mode === 'horizontal' && (
-          <div className="relative flex min-h-[calc(100vh-4rem)] items-center justify-center px-2 pb-24">
+          <div className="relative flex min-h-[calc(100vh-4rem)] items-start justify-center overflow-y-auto px-2 pb-24 pt-2">
             <AnimatePresence mode="wait">
               <motion.div
                 key={pageIndex}
@@ -217,9 +239,13 @@ export default function ReadComic() {
                 transition={{ duration: 0.22 }}
                 onClick={(e) => e.stopPropagation()}
               >
-                <SafeImage src={images[pageIndex]} alt={`Halaman ${pageIndex + 1}`} loading="eager" width={900} quality={82}
-                  className="max-h-[calc(100vh-9rem)] w-auto max-w-full object-contain"
-                  fallback={<div className="flex aspect-[2/3] h-[60vh] items-center justify-center bg-panel px-6 text-sm text-zinc-500">Halaman ini belum bisa dimuat</div>} />
+                {/* Fit-width: halaman webtoon panjang tampil selebar layar
+                    dan digulir, bukan dikecilkan fit-height. Zoom mengatur lebar. */}
+                <div style={{ width: `min(${zoom}vw, ${Math.round(48 * (zoom / 100))}rem)` }} className="mx-auto">
+                  <SafeImage src={images[pageIndex]} alt={`Halaman ${pageIndex + 1}`} loading="eager" width={900} quality={82}
+                    className="block h-auto w-full"
+                    fallback={<div className="flex aspect-[2/3] h-[60vh] items-center justify-center bg-panel px-6 text-sm text-zinc-500">Halaman ini belum bisa dimuat</div>} />
+                </div>
               </motion.div>
             </AnimatePresence>
             <button aria-label="Halaman sebelumnya" disabled={pageIndex === 0}

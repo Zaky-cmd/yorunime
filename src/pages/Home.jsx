@@ -47,8 +47,16 @@ const titleFor = (section, map, fallback) =>
 
 function ContinueRows() {
   const { watchHistory, readHistory } = useLibrary();
-  const watching = watchHistory.slice(0, 10);
-  const reading = readHistory.slice(0, 10);
+  // Satu entri terbaru per judul, urut terbaru dulu.
+  const dedupeLatest = (list, key) => {
+    const seen = new Set();
+    return [...list]
+      .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
+      .filter((h) => !seen.has(h[key]) && seen.add(h[key]))
+      .slice(0, 10);
+  };
+  const watching = dedupeLatest(watchHistory, 'animeId');
+  const reading = dedupeLatest(readHistory, 'comicId');
   if (!watching.length && !reading.length) return null;
 
   return (
