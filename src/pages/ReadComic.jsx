@@ -113,10 +113,11 @@ export default function ReadComic() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pageIndex, mode]);
 
+  const barOffset = fullscreen ? 'lg:left-0' : 'lg:left-60';
   return (
     <div className="-mx-4 sm:-mx-6 lg:-mx-8">
       {/* Progress bar atas */}
-      <div className="fixed inset-x-0 top-0 z-[60] h-1 bg-white/10">
+      <div className={`fixed inset-x-0 top-0 z-[60] h-1 bg-white/10 ${barOffset}`}>
         <div className="h-full bg-violet2 transition-all duration-300"
           style={{ width: `${mode === 'horizontal' ? horizontalProgress : 0}%` }} />
       </div>
@@ -126,7 +127,7 @@ export default function ReadComic() {
           <motion.header
             initial={{ y: -64, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: -64, opacity: 0 }}
             transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
-            className="glass fixed inset-x-0 top-0 z-50 flex items-center gap-2 px-3 py-2.5 sm:px-5">
+            className={`glass fixed inset-x-0 top-0 z-50 flex items-center gap-2 px-3 py-2.5 sm:px-5 ${barOffset}`}>
             <button onClick={() => navigate(`/komik/${comicId}`, { state: { comic } })}
               className="flex items-center gap-1 rounded-full px-2 py-1.5 text-sm font-semibold text-zinc-300 transition hover:bg-white/10 hover:text-white">
               <ChevronLeft className="h-5 w-5" />
@@ -240,7 +241,7 @@ export default function ReadComic() {
           <motion.footer
             initial={{ y: 72, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: 72, opacity: 0 }}
             transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
-            className="glass fixed inset-x-0 bottom-0 z-50 flex items-center justify-between gap-3 px-3 py-3 sm:px-5"
+            className={`glass fixed inset-x-0 bottom-0 z-50 flex items-center justify-between gap-3 px-3 py-3 sm:px-5 ${barOffset}`}
             style={{ paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))' }}>
             <button onClick={() => goChapter(prev)} disabled={!prev}
               className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-4 py-2.5 text-sm font-semibold transition enabled:hover:bg-white/10 enabled:active:scale-95 disabled:opacity-40">

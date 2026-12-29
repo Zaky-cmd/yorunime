@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { BookOpen, Bookmark, Clapperboard, Home, MoonStar, Search, UserRound } from 'lucide-react';
 import { APP_NAME, APP_TAGLINE } from '../config';
@@ -37,11 +38,17 @@ export default function Layout() {
   const location = useLocation();
   const navigate = useNavigate();
   const immersive = location.pathname.startsWith('/nonton/') || location.pathname.startsWith('/baca/');
+  const [fullscreen, setFullscreen] = useState(false);
+  useEffect(() => {
+    const onFs = () => setFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', onFs);
+    return () => document.removeEventListener('fullscreenchange', onFs);
+  }, []);
 
   return (
     <div className="min-h-screen">
       {/* Sidebar desktop */}
-      <aside className="fixed inset-y-0 left-0 z-40 hidden w-60 flex-col border-r border-white/[0.06] bg-ink/80 px-5 py-6 backdrop-blur-xl lg:flex">
+      <aside className={`fixed inset-y-0 left-0 z-40 hidden w-60 flex-col border-r border-white/[0.06] bg-ink/80 px-5 py-6 backdrop-blur-xl ${fullscreen ? 'lg:hidden' : 'lg:flex'}`}>
         <Logo />
         <p className="mt-2 text-xs leading-relaxed text-zinc-500">{APP_TAGLINE}</p>
         <button
@@ -81,7 +88,7 @@ export default function Layout() {
       </aside>
 
       {/* Header mobile ringkas (bukan navbar besar) */}
-      {!immersive && (
+      {!immersive && !fullscreen && (
         <header className="sticky top-0 z-40 flex items-center justify-between bg-ink/95 px-4 py-3 lg:hidden">
           <Logo />
           <button onClick={() => navigate('/cari')} onPointerEnter={() => prefetchRoute('/cari')} onTouchStart={() => prefetchRoute('/cari')} aria-label="Cari"
@@ -91,7 +98,7 @@ export default function Layout() {
         </header>
       )}
 
-      <main className={`mx-auto w-full max-w-[1400px] px-4 sm:px-6 lg:pl-[17rem] lg:pr-8 ${immersive ? 'pb-10 pt-4 lg:pt-8' : 'pb-28 pt-2 lg:pb-14 lg:pt-8'}`}>
+      <main className={`mx-auto w-full max-w-[1400px] px-4 sm:px-6 lg:pr-8 ${fullscreen ? 'lg:pl-8' : 'lg:pl-[17rem]'} ${immersive ? 'pb-10 pt-4 lg:pt-8' : 'pb-28 pt-2 lg:pb-14 lg:pt-8'}`}>
         <div key={location.pathname.split('/').slice(0, 2).join('/')} className="anim-fade-in">
           <Outlet />
         </div>
@@ -103,7 +110,7 @@ export default function Layout() {
       </main>
 
       {/* Bottom navigation mobile */}
-      {!immersive && (
+      {!immersive && !fullscreen && (
         <nav aria-label="Navigasi bawah"
           className="glass fixed inset-x-3 bottom-3 z-50 flex items-stretch justify-around rounded-3xl px-1 py-1.5 shadow-card lg:hidden"
           style={{ paddingBottom: 'max(0.375rem, env(safe-area-inset-bottom))' }}>
