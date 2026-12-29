@@ -159,11 +159,11 @@ async function resolveCandidates(candidates, width, quality) {
 function loadImage(candidates, width, quality, priority) {
   const key = `${width}|${candidates.join('|')}`;
   if (!inflight.has(key)) {
-    inflight.set(
-      key,
-      enqueue(() => resolveCandidates(candidates, width, quality), priority)
-        .finally(() => inflight.delete(key)),
-    );
+    // Hero/eager tidak menunggu antrean kartu.
+    const task = priority
+      ? resolveCandidates(candidates, width, quality)
+      : enqueue(() => resolveCandidates(candidates, width, quality));
+    inflight.set(key, task.finally(() => inflight.delete(key)));
   }
   return inflight.get(key);
 }

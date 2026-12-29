@@ -134,6 +134,7 @@ export default function Watch() {
           <iframe
             key={activeServer.key}
             src={activeServer.url}
+          fallbackSrc={activeServer.rawUrl}
             title={current?.title || 'Video'}
             allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
             allowFullScreen
@@ -146,6 +147,7 @@ export default function Watch() {
           ref={playerRef}
           key={activeServer.key}
           src={activeServer.url}
+          fallbackSrc={activeServer.rawUrl}
           poster={anime?.cover || anime?.poster}
           startAt={resumeRef.current}
           theater={theater}

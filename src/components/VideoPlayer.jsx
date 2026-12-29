@@ -13,7 +13,7 @@ const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
  * Sumber embed/iframe ditangani di halaman Watch.
  */
 const VideoPlayer = forwardRef(function VideoPlayer(
-  { src, poster, startAt = 0, onProgress, onEnded, onNext, onPrev, hasNext, hasPrev, theater, onStall },
+  { src, poster, startAt = 0, onProgress, onEnded, onNext, onPrev, hasNext, hasPrev, theater, onStall, fallbackSrc },
   ref,
 ) {
   const videoRef = useRef(null);
@@ -60,6 +60,17 @@ const VideoPlayer = forwardRef(function VideoPlayer(
     } else {
       video.src = src;
     }
+    // /stream/ menolak referer asing (terbukti pada gambar): tanpa referer
+    // jalur ini lolos, sama seperti proxy gambar yang tidak mengirim referer situs.
+    video.referrerPolicy = 'no-referrer';
+    const onError = () => {
+      if (fallbackSrc && video.src !== fallbackSrc) {
+        setWaiting(true);
+        video.src = fallbackSrc;
+        video.load();
+      }
+    };
+    video.addEventListener('error', onError, true);
     const onLoaded = () => {
       if (startAt > 5 && video.duration && startAt < video.duration - 10) video.currentTime = startAt;
       video.playbackRate = speed;
@@ -69,6 +80,7 @@ const VideoPlayer = forwardRef(function VideoPlayer(
     return () => {
       cancelled = true;
       video.removeEventListener('loadedmetadata', onLoaded);
+      video.removeEventListener('error', onError, true);
       if (hls) hls.destroy();
       video.removeAttribute('src');
       video.load();
@@ -160,6 +172,7 @@ const VideoPlayer = forwardRef(function VideoPlayer(
         poster={poster ? preferredImageUrl(poster) : undefined}
         playsInline
         preload="auto"
+        referrerPolicy="no-referrer"
         className="h-full w-full"
         onClick={togglePlay}
         onDoubleClick={toggleFullscreen}

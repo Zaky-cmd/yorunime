@@ -110,13 +110,18 @@ function swr(key, ttl, producer, { persist = true, maxStale = MAX_STALE } = {}) 
   return refresh(key, producer, persist);
 }
 
-async function request(path, { timeout = 12000 } = {}) {
+async function request(path, { timeout = 12000, directOnly = false } = {}) {
   const url = `${API_BASE_URL}${path}`;
   if (fetchInflight.has(url)) return fetchInflight.get(url);
   const promise = (async () => {
-    const routes = activeRoute === 'direct'
-      ? ['direct', ...PROXIES.keys()]
-      : [activeRoute, 'direct', ...PROXIES.keys()].filter((v, i, a) => a.indexOf(v) === i);
+    // Token stream terkunci IP peminta API (stream_policy.lock_mode="ip"):
+    // kalau JSON diambil lewat proxy CORS, token terikat IP proxy dan video
+    // ditolak dari browser pengguna. Endpoint stream WAJIB direct.
+    const routes = directOnly
+      ? ['direct', 'direct']
+      : activeRoute === 'direct'
+        ? ['direct', 'direct', ...PROXIES.keys()]
+        : [activeRoute, 'direct', ...PROXIES.keys()].filter((v, i, a) => a.indexOf(v) === i);
     let lastError;
     for (const route of routes) {
       try {
@@ -128,6 +133,9 @@ async function request(path, { timeout = 12000 } = {}) {
       } catch (err) {
         lastError = err;
         if (route === 'direct' && /^HTTP 4/.test(err.message)) break;
+        // Retry otomatis sekali untuk kegagalan jaringan/5xx sesaat
+        // (detail pernah error sekali lalu berhasil setelah Coba lagi).
+        await new Promise((r) => setTimeout(r, 700));
       }
     }
     throw lastError || new Error('Koneksi bermasalah');
@@ -366,7 +374,7 @@ const producers = {
 
   async animeStream(episodeId) {
     // URL stream punya masa berlaku + kunci IP, jadi jangan di-cache lama.
-    const json = await request(`/api/anime/stream/${encodeURIComponent(episodeId)}`, { ttl: 60 * 1000 });
+    const json = await request(`/api/anime/stream/${encodeURIComponent(episodeId)}`, { directOnly: true });
     const data = json.data || {};
     const servers = (Array.isArray(data.servers) ? data.servers : []).map((s, i) => ({
       key: `${s.server_id ?? s.name ?? 'server'}-${s.quality ?? i}`,
@@ -375,6 +383,7 @@ const producers = {
       quality: s.quality || null,
       type: (s.type || 'direct').toLowerCase(),
       url: s.stream_url || s.url || s.embed_url || s.iframe || null,
+      rawUrl: s.raw_url || null,
       downloadUrl: s.download_url || null,
       expiresAt: s.expires_at || null,
     })).filter((s) => s.url);
