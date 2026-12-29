@@ -29,7 +29,7 @@ import { useEffect, useRef, useState } from 'react';
  */
 
 const STREAM_HOST = 'anime.haidarxd.my.id';
-const ROUTE_KEY = 'yorunime-image-route-v7';
+const ROUTE_KEY = 'yorunime-image-route-v8';
 const MAX_CONCURRENT = 6;
 const ATTEMPT_TIMEOUT_MS = 10000;
 const RETRY_DELAY_MS = 1500;
@@ -69,11 +69,17 @@ function imageRoutes(src, width = 360, quality = 78) {
   // poster 4/6 dalam 10 detik.
   const token = url.pathname.replace(/^\/stream\//, '');
   const sameOrigin = `/api/image?t=${encodeURIComponent(token)}`;
-  return [
-    { src: weserv, referrerPolicy: 'no-referrer', timeout: 6000 },
-    { src: sameOrigin, referrerPolicy: 'no-referrer', timeout: 6000 },
-    { src, referrerPolicy: 'no-referrer', timeout: 4000 },
-  ];
+  // Token poster diduga terikat IP peminta JSON katalog. Bila JSON diambil
+  // direct dari browser ini, <img> direct no-referrer dari IP yang sama
+  // dicoba duluan; bila JSON lewat same-origin, weserv duluan.
+  let catalogRoute = 'direct';
+  try { catalogRoute = localStorage.getItem('yorunime-catalog-route') || 'direct'; } catch { /* abaikan */ }
+  const direct = { src, referrerPolicy: 'no-referrer', timeout: 5000 };
+  const viaWeserv = { src: weserv, referrerPolicy: 'no-referrer', timeout: 6000 };
+  const viaFunction = { src: sameOrigin, referrerPolicy: 'no-referrer', timeout: 6000 };
+  return catalogRoute === 'same'
+    ? [viaWeserv, direct, viaFunction]
+    : [direct, viaWeserv, viaFunction];
 }
 
 let preferredRoute = (() => {

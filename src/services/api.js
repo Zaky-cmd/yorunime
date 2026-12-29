@@ -5,8 +5,9 @@ import { cleanText } from '../utils/format';
  * API service terpusat — satu-satunya sumber data: HaidarPlay
  * (https://anime.haidarxd.my.id), tanpa API key, batas 100 request/menit.
  *
- * Katalog: proxy same-origin (/api-proxy) jalur utama, lalu langsung,
- * lalu proxy CORS publik.
+ * Katalog: DIRECT dari browser jalur utama (token poster diduga terikat
+ * IP peminta JSON katalog, seperti token stream), same-origin cadangan
+ * paralel tertunda 1,5 dtk, lalu proxy CORS publik.
  * Stream: JSON wajib DIRECT dari browser pengguna dulu (retry sekali) —
  * token video terkunci IP peminta JSON (stream_policy.lock_mode="ip"),
  * dan bukti live menunjukkan egress IP Vercel untuk JSON != egress untuk
@@ -38,6 +39,11 @@ function setRoute(route) {
     activeRoute = route;
     routeListeners.forEach((fn) => fn(getActiveRouteLabel()));
   }
+  // SafeImage membaca ini: urutan jalur poster mengikuti jalur JSON
+  // katalog (direct JSON -> poster direct duluan; same-origin -> weserv).
+  if (route === 'direct' || route === 'same') {
+    try { localStorage.setItem('yorunime-catalog-route', route); } catch { /* abaikan */ }
+  }
 }
 
 /* ---------- Cache stale-while-revalidate (memori + persisten) ----------
@@ -45,7 +51,7 @@ function setRoute(route) {
  * bukan JSON mentah raksasa), lalu refresh di belakang layar bila basi.
  * Stream video tidak pernah disajikan basi (URL kedaluwarsa + kunci IP).
  */
-const PERSIST_KEY = 'yorunime-api-cache-v1';
+const PERSIST_KEY = 'yorunime-api-cache-v2';
 const MAX_PERSIST_BYTES = 1_400_000;
 const MAX_ENTRY_BYTES = 350_000;
 const memCache = new Map(); // key -> { at, data }
@@ -158,19 +164,23 @@ async function requestWithRoute(path, { timeout = 12000, streamEndpoint = false,
     // Katalog: same-origin dan direct diadu paralel — yang sehat duluan
     // menang, tidak menunggu timeout 12 dtk berurutan (akar skeleton
     // Jelajah tidak pernah terisi di HP).
-    if (!streamEndpoint && !forceRoute && routes[0] === 'same' && routes[1] === 'direct') {
+    if (!streamEndpoint && !forceRoute && routes.includes('same') && routes.includes('direct')) {
       try {
-        const winner = await Promise.any(['same', 'direct'].map(async (route) => {
+        // Direct duluan; same-origin baru ikut setelah 1,5 dtk bila direct
+        // belum menjawab (CORS/lambat), jadi kecepatan tidak dikorbankan.
+        const attempt = async (route, delay = 0) => {
+          if (delay) await new Promise((r) => setTimeout(r, delay));
           const target = route === 'same' ? sameOriginUrl(path) : url;
           const json = await fetchJson(target, Math.min(timeout, 9000));
           if (json.success === false) throw new Error(json.message || 'Konten belum tersedia');
           return { json, route };
-        }));
+        };
+        const winner = await Promise.any([attempt('direct'), attempt('same', 1500)]);
         setRoute(winner.route);
         return winner;
       } catch (err) {
         lastError = err?.errors?.[0] || err;
-        routes.splice(0, 2);
+        routes.splice(0, routes.indexOf('direct') + 1);
       }
     }
     for (let i = 0; i < routes.length; i += 1) {
@@ -238,8 +248,8 @@ export function normalizeAnime(raw, { full = false } = {}) {
     id: String(raw.id),
     title: cleanText(raw.title) || 'Tanpa judul',
     altTitle: cleanText(raw.synonyms || raw.title_alt || ''),
-    poster: raw.image_poster || raw.poster || raw.image || raw.thumbnail || null,
-    cover: raw.image_cover || raw.cover || raw.image_poster || raw.image || null,
+    poster: raw.poster_raw || raw.image_poster_raw || raw.raw_url || raw.image_poster || raw.poster || raw.image || raw.thumbnail || null,
+    cover: raw.cover_raw || raw.image_cover_raw || raw.image_cover || raw.cover || raw.image_poster || raw.image || null,
     type: raw.type || null,
     year: raw.year || null,
     day: raw.day || null,
@@ -286,8 +296,8 @@ export function normalizeComic(raw, { full = false } = {}) {
     author: cleanText(raw.author || ''),
     artist: cleanText(raw.artist || ''),
     views: raw.total_views ?? null,
-    poster: raw.thumbnail || raw.cover || raw.image || null,
-    cover: raw.cover || raw.thumbnail || raw.image || null,
+    poster: raw.thumbnail_raw || raw.poster_raw || raw.raw_url || raw.thumbnail || raw.cover || raw.image || null,
+    cover: raw.cover_raw || raw.cover || raw.thumbnail || raw.image || null,
     synopsis: (full ? cleanText(raw.synopsis || (Array.isArray(raw.summary) ? raw.summary.join(' ') : raw.summary) || '') : cleanText(raw.synopsis || (Array.isArray(raw.summary) ? raw.summary.join(' ') : raw.summary) || '').slice(0, 320)),
     genres: names(raw.genre?.length ? raw.genre : raw.genreutama),
     status: names(raw.statusmanga || raw.status)[0] || null,
@@ -524,8 +534,17 @@ const producers = {
 
   async comicChapters(id) {
     const json = await request(`/api/komik/chapters/${encodeURIComponent(id)}`, { timeout: 30000 });
-    return mapList(json.data, normalizeChapter)
-      .sort((a, b) => (parseFloat(a.number) || 0) - (parseFloat(b.number) || 0));
+    let chapters = mapList(json.data, normalizeChapter);
+    if (!chapters.length) {
+      // Bukti nyata: /chapters/6426 (One Piece) mengembalikan data: []
+      // sedangkan /detail/6426 memuat 1222 chapter. Fallback ke detail
+      // agar tombol Chapter Berikutnya tidak mati.
+      const detail = await request(`/api/komik/detail/${encodeURIComponent(id)}`, { timeout: 45000 });
+      const raw = detail.data?.series || detail.data?.detail || detail.data || {};
+      const rawChapters = raw.chapters || raw.chapter_list || detail.data?.chapters || [];
+      chapters = (Array.isArray(rawChapters) ? rawChapters : []).map(normalizeChapter).filter(Boolean);
+    }
+    return chapters.sort((a, b) => (parseFloat(a.number) || 0) - (parseFloat(b.number) || 0));
   },
 
   async comicRead(id, chapter) {
