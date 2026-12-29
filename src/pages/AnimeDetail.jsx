@@ -9,6 +9,7 @@ import { api } from '../services/api';
 import { useApi } from '../hooks/useApi';
 import { useLibrary } from '../context/LibraryContext';
 import { PosterImage } from '../components/Cards';
+import SafeImage from '../components/SafeImage';
 import { EmptyState, ErrorState } from '../components/States';
 import { compact, statusLabel } from '../utils/format';
 
@@ -60,7 +61,7 @@ export default function AnimeDetail() {
       </button>
 
       <section className="relative overflow-hidden rounded-3xl border border-white/[0.07] shadow-card">
-        <img src={anime.cover || anime.poster} alt="" referrerPolicy="no-referrer"
+        <SafeImage src={anime.cover || anime.poster} alt="" loading="eager"
           className="absolute inset-0 h-full w-full object-cover" />
         <div className="absolute inset-0 bg-gradient-to-t from-ink via-ink/70 to-ink/25" />
         <div className="relative flex flex-col gap-5 p-5 pt-28 sm:p-8 sm:pt-36 md:flex-row md:items-end">

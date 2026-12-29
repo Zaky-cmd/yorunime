@@ -5,6 +5,7 @@ import { Bookmark, BookmarkCheck, CalendarDays, ChevronLeft, ChevronRight, Eye, 
 import { compact, statusLabel, truncate } from '../utils/format';
 import { useLibrary } from '../context/LibraryContext';
 import { useReducedMotion } from '../hooks/useApi';
+import SafeImage from './SafeImage';
 
 export default function HeroBanner({ items }) {
   const [index, setIndex] = useState(0);
@@ -26,30 +27,30 @@ export default function HeroBanner({ items }) {
     <section className="relative overflow-hidden rounded-3xl border border-white/[0.07] shadow-card" aria-label="Anime pilihan">
       <div className="relative h-[58vh] min-h-[400px] lg:h-[64vh]">
         <AnimatePresence mode="popLayout">
-          <motion.img
+          <motion.div
             key={current.id}
-            src={current.cover || current.poster}
-            alt=""
-            referrerPolicy="no-referrer"
             initial={{ opacity: 0, scale: reduced ? 1 : 1.06 }}
             animate={{ opacity: 1, scale: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.8, ease: [0.22, 1, 0.36, 1] }}
-            className="absolute inset-0 h-full w-full object-cover"
-          />
+            className="absolute inset-0"
+          >
+            <SafeImage src={current.cover || current.poster} alt="" loading="eager"
+              className="h-full w-full object-cover" />
+          </motion.div>
         </AnimatePresence>
         <div className="absolute inset-0 bg-gradient-to-t from-ink via-ink/45 to-transparent" />
         <div className="absolute inset-0 bg-gradient-to-r from-ink/90 via-ink/30 to-transparent" />
 
         <div className="absolute inset-x-0 bottom-0 flex items-end gap-5 p-5 sm:p-8">
-          <motion.img
+          <motion.div
             key={`poster-${current.id}`}
-            src={current.poster}
-            alt={current.title}
-            referrerPolicy="no-referrer"
             initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5 }}
-            className="hidden w-36 shrink-0 rounded-2xl border border-white/15 shadow-card md:block lg:w-44"
-          />
+            className="hidden w-36 shrink-0 overflow-hidden rounded-2xl border border-white/15 shadow-card md:block lg:w-44"
+          >
+            <SafeImage src={current.poster} alt={current.title} loading="eager"
+              className="aspect-[2/3] w-full object-cover" />
+          </motion.div>
           <AnimatePresence mode="wait">
             <motion.div key={current.id}
               initial={{ opacity: 0, y: 18 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10 }}
@@ -65,7 +66,7 @@ export default function HeroBanner({ items }) {
                 {current.type && <span className="rounded-md bg-white/12 px-2 py-0.5 font-semibold backdrop-blur">{current.type}</span>}
                 {statusLabel(current.status) && <span>{statusLabel(current.status)}</span>}
                 {current.year && <span className="flex items-center gap-1"><CalendarDays className="h-4 w-4" />{current.year}</span>}
-                {compact(current.views) && <span className="flex items-center gap-1"><Eye className="h-4 w-4" />{compact(current.views)} ditonton</span>}
+                {compact(current.views) && <span className="flex items-center gap-1"><Eye className="h-4 w-4" />{`${compact(current.views)} ditonton`}</span>}
                 {current.latestEpisode && <span className="font-semibold text-electric">{current.latestEpisode}</span>}
               </div>
               {current.genres?.length > 0 && (

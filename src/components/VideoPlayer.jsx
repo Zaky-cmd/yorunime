@@ -5,6 +5,7 @@ import {
   SkipBack, SkipForward, Volume2, VolumeX,
 } from 'lucide-react';
 import { formatTime } from '../utils/format';
+import { preferredImageUrl } from './SafeImage';
 
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
 
@@ -143,7 +144,7 @@ const VideoPlayer = forwardRef(function VideoPlayer(
     >
       <video
         ref={videoRef}
-        poster={poster || undefined}
+        poster={poster ? preferredImageUrl(poster) : undefined}
         playsInline
         preload="metadata"
         className="h-full w-full"

@@ -9,6 +9,7 @@ import { api } from '../services/api';
 import { useApi } from '../hooks/useApi';
 import { useLibrary } from '../context/LibraryContext';
 import { EmptyState, ErrorState } from '../components/States';
+import SafeImage from '../components/SafeImage';
 
 export default function ReadComic() {
   const { comicId, chapterId } = useParams();
@@ -193,9 +194,10 @@ export default function ReadComic() {
           <div className="mx-auto transition-[max-width] duration-300"
             style={{ maxWidth: `${Math.round(48 * (zoom / 100))}rem` }}>
             {images.map((src, i) => (
-              <img key={`${src}-${i}`} src={src} alt={`Halaman ${i + 1}`}
-                loading={i < 3 ? 'eager' : 'lazy'} referrerPolicy="no-referrer"
-                className="block w-full" />
+              <SafeImage key={`${src}-${i}`} src={src} alt={`Halaman ${i + 1}`}
+                loading={i < 3 ? 'eager' : 'lazy'}
+                className="block w-full"
+                fallback={<div className="flex aspect-[2/3] w-full items-center justify-center bg-panel text-sm text-zinc-500">Halaman {i + 1} belum bisa dimuat</div>} />
             ))}
           </div>
         )}
@@ -203,16 +205,16 @@ export default function ReadComic() {
         {images.length > 0 && mode === 'horizontal' && (
           <div className="relative flex min-h-[calc(100vh-4rem)] items-center justify-center px-2 pb-24">
             <AnimatePresence mode="wait">
-              <motion.img
+              <motion.div
                 key={pageIndex}
-                src={images[pageIndex]}
-                alt={`Halaman ${pageIndex + 1}`}
-                referrerPolicy="no-referrer"
                 initial={{ opacity: 0, x: 24 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -24 }}
                 transition={{ duration: 0.22 }}
-                className="max-h-[calc(100vh-9rem)] w-auto max-w-full object-contain"
                 onClick={(e) => e.stopPropagation()}
-              />
+              >
+                <SafeImage src={images[pageIndex]} alt={`Halaman ${pageIndex + 1}`} loading="eager"
+                  className="max-h-[calc(100vh-9rem)] w-auto max-w-full object-contain"
+                  fallback={<div className="flex aspect-[2/3] h-[60vh] items-center justify-center bg-panel px-6 text-sm text-zinc-500">Halaman ini belum bisa dimuat</div>} />
+              </motion.div>
             </AnimatePresence>
             <button aria-label="Halaman sebelumnya" disabled={pageIndex === 0}
               onClick={(e) => { e.stopPropagation(); setPageIndex((p) => Math.max(0, p - 1)); }}

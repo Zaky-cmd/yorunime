@@ -4,26 +4,19 @@ import { motion } from 'framer-motion';
 import { Bookmark, BookmarkCheck, BookOpen, Eye, ImageOff, Play, Star } from 'lucide-react';
 import { compact, statusLabel } from '../utils/format';
 import { useLibrary } from '../context/LibraryContext';
+import SafeImage from './SafeImage';
 
 export function PosterImage({ src, alt, className = '' }) {
-  const [failed, setFailed] = useState(false);
-  const [loaded, setLoaded] = useState(false);
-  if (!src || failed) {
-    return (
-      <div className={`flex items-center justify-center bg-gradient-to-br from-panel to-coal text-zinc-600 ${className}`}>
-        <ImageOff className="h-8 w-8" />
-      </div>
-    );
-  }
   return (
-    <img
+    <SafeImage
       src={src}
       alt={alt}
-      loading="lazy"
-      referrerPolicy="no-referrer"
-      onError={() => setFailed(true)}
-      onLoad={() => setLoaded(true)}
-      className={`${className} transition-opacity duration-500 ${loaded ? 'opacity-100' : 'opacity-0'}`}
+      className={className}
+      fallback={(
+        <div className={`flex items-center justify-center bg-gradient-to-br from-panel to-coal text-zinc-600 ${className}`}>
+          <ImageOff className="h-8 w-8" />
+        </div>
+      )}
     />
   );
 }
