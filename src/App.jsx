@@ -1,5 +1,5 @@
-import { lazy, Suspense, useEffect } from 'react';
-import { BrowserRouter, Navigate, Route, Routes, useNavigate } from 'react-router-dom';
+import { Component, lazy, Suspense, useEffect } from 'react';
+import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { Loader2 } from 'lucide-react';
 import Layout from './components/Layout';
 import { LibraryProvider } from './context/LibraryContext';
@@ -24,6 +24,34 @@ function PageFallback() {
   );
 }
 
+// Layar tidak boleh pernah hitam kosong: error render apa pun jadi pesan
+// natural + tombol muat ulang, dan reset saat pindah halaman.
+class ErrorBoundary extends Component {
+  constructor(props) { super(props); this.state = { failed: false }; }
+  static getDerivedStateFromError() { return { failed: true }; }
+  componentDidUpdate(prev) {
+    if (prev.resetKey !== this.props.resetKey && this.state.failed) this.setState({ failed: false });
+  }
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <div className="flex min-h-[50vh] flex-col items-center justify-center gap-3 px-6 text-center">
+        <h2 className="text-lg font-bold">Yah, halamannya lagi ngadat</h2>
+        <p className="max-w-sm text-sm text-zinc-400">Coba muat ulang halamannya, siapa tahu langsung beres.</p>
+        <button onClick={() => window.location.reload()}
+          className="mt-1 rounded-full bg-violet2 px-5 py-2.5 text-sm font-semibold text-white shadow-glow transition hover:bg-violet-500 active:scale-95">
+          Muat ulang
+        </button>
+      </div>
+    );
+  }
+}
+
+function BoundaryWithLocation({ children }) {
+  const location = useLocation();
+  return <ErrorBoundary resetKey={location.pathname}>{children}</ErrorBoundary>;
+}
+
 function SearchShortcut() {
   const navigate = useNavigate();
   useEffect(() => {
@@ -44,6 +72,7 @@ export default function App() {
     <BrowserRouter>
       <LibraryProvider>
         <SearchShortcut />
+        <BoundaryWithLocation>
         <Suspense fallback={<PageFallback />}>
           <Routes>
             <Route element={<Layout />}>
@@ -61,6 +90,7 @@ export default function App() {
             </Route>
           </Routes>
         </Suspense>
+        </BoundaryWithLocation>
       </LibraryProvider>
     </BrowserRouter>
   );

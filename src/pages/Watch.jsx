@@ -18,6 +18,9 @@ export default function Watch() {
   const navigate = useNavigate();
   const { recordWatch, watchHistory, settings, updateSettings, isBookmarked, toggleBookmark, showToast } = useLibrary();
   const [serverKey, setServerKey] = useState(null);
+  const [streamOverride, setStreamOverride] = useState(null);
+  const [videoFailed, setVideoFailed] = useState(false);
+  const refetchedRef = useRef(false);
   const [theater, setTheater] = useState(false);
   const playerRef = useRef(null);
   const resumeRef = useRef(0);
@@ -27,16 +30,17 @@ export default function Watch() {
   const stream = useApi(() => api.animeStream(episodeId), [episodeId],
     { initial: peekCache(cacheKey('animeStream', episodeId)) });
 
+  const streamData = streamOverride || stream.data;
   const anime = detail.data?.anime;
   const episodes = useMemo(() => detail.data?.episodes || [], [detail.data]);
   const currentIndex = episodes.findIndex((e) => e.id === String(episodeId));
-  const current = episodes[currentIndex] || stream.data?.episode;
+  const current = episodes[currentIndex] || streamData?.episode;
   const prev = currentIndex > 0 ? episodes[currentIndex - 1] : null;
   const next = currentIndex >= 0 && currentIndex < episodes.length - 1
     ? episodes[currentIndex + 1]
-    : stream.data?.episodeNext || null;
+    : streamData?.episodeNext || null;
 
-  const servers = stream.data?.servers || [];
+  const servers = streamData?.servers || [];
   const qualityNum = (srv) => parseInt(srv.quality, 10) || 0;
   const pickDefaultServer = () => {
     if (!servers.length) return null;
@@ -56,7 +60,30 @@ export default function Watch() {
   };
   const activeServer = servers.find((srv) => srv.key === serverKey) || pickDefaultServer();
 
-  useEffect(() => { setServerKey(null); }, [episodeId]);
+  useEffect(() => {
+    setServerKey(null);
+    setStreamOverride(null);
+    setVideoFailed(false);
+    refetchedRef.current = false;
+  }, [episodeId]);
+
+  // Video error (mis. 403/IP mismatch): ambil ulang JSON stream lewat
+  // jalur lain sekali — direct <-> same-origin — sebelum menyerah.
+  const handleVideoFatal = useCallback(async () => {
+    if (refetchedRef.current) { setVideoFailed(true); return; }
+    refetchedRef.current = true;
+    const other = streamData?.route === 'direct' ? 'same' : 'direct';
+    try {
+      const fresh = await api.animeStream(episodeId, other);
+      if (fresh?.servers?.length) {
+        setStreamOverride(fresh);
+        setServerKey(null);
+        showToast('Lagi nyoba jalur video lain…');
+        return;
+      }
+    } catch { /* jatuh ke pesan natural di bawah */ }
+    setVideoFailed(true);
+  }, [episodeId, streamData?.route, showToast]);
 
   // Posisi terakhir untuk resume
   useEffect(() => {
@@ -81,12 +108,12 @@ export default function Watch() {
   }, [anime?.id, current?.id]);
 
   useEffect(() => {
-    if (!stream.data || !next?.id) return undefined;
+    if (!streamData || !next?.id) return undefined;
     const idle = window.requestIdleCallback || ((fn) => setTimeout(fn, 1500));
     const handle = idle(() => api.prefetchStream(next.id));
     return () => { if (window.cancelIdleCallback) window.cancelIdleCallback(handle); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [stream.data, next?.id]);
+  }, [streamData, next?.id]);
 
   const goEpisode = useCallback((ep) => {
     if (ep) navigate(`/nonton/${animeId}/${ep.id}`);
@@ -134,7 +161,6 @@ export default function Watch() {
           <iframe
             key={activeServer.key}
             src={activeServer.url}
-          fallbackSrc={activeServer.rawUrl}
             title={current?.title || 'Video'}
             allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
             allowFullScreen
@@ -145,9 +171,8 @@ export default function Watch() {
       ) : (
         <VideoPlayer
           ref={playerRef}
-          key={activeServer.key}
+          key={`${streamData?.route || 'x'}-${activeServer.key}`}
           src={activeServer.url}
-          fallbackSrc={activeServer.rawUrl}
           poster={anime?.cover || anime?.poster}
           startAt={resumeRef.current}
           theater={theater}
@@ -157,6 +182,7 @@ export default function Watch() {
           onPrev={() => goEpisode(prev)}
           onProgress={saveProgress}
           onEnded={handleEnded}
+          onFatalError={handleVideoFatal}
           onStall={() => {
             const lower = servers
               .filter((srv) => srv.name === activeServer.name && qualityNum(srv) < qualityNum(activeServer))
@@ -209,6 +235,13 @@ export default function Watch() {
             </a>
           )}
         </div>
+
+        {videoFailed && (
+          <div className="mt-6">
+            <ErrorState onRetry={() => { refetchedRef.current = false; setVideoFailed(false); setStreamOverride(null); stream.retry(); }}
+              message="Videonyanya belum bisa diputar dari jaringan ini. Coba lagi, atau ganti kualitas/server di bawah." />
+          </div>
+        )}
 
         {servers.length > 0 && (
           <section className="glass mt-6 rounded-3xl p-4 sm:p-5">

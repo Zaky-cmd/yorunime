@@ -5,12 +5,15 @@ import { cleanText } from '../utils/format';
  * API service terpusat — satu-satunya sumber data: HaidarPlay
  * (https://anime.haidarxd.my.id), tanpa API key, batas 100 request/menit.
  *
- * Jalur utama: proxy same-origin (/api-proxy, rewrite Vercel / proxy Vite
- * saat dev) — wajib untuk stream karena token video terkunci IP peminta
- * JSON stream, jadi JSON dan video (/stream-proxy) harus lewat jalur yang
- * sama. Kalau same-origin gagal, katalog jatuh ke fetch langsung lalu
- * proxy CORS publik; endpoint stream hanya same-origin lalu langsung
- * (proxy CORS publik dilarang: token akan terikat IP proxy).
+ * Katalog: proxy same-origin (/api-proxy) jalur utama, lalu langsung,
+ * lalu proxy CORS publik.
+ * Stream: JSON wajib DIRECT dari browser pengguna dulu (retry sekali) —
+ * token video terkunci IP peminta JSON (stream_policy.lock_mode="ip"),
+ * dan bukti live menunjukkan egress IP Vercel untuk JSON != egress untuk
+ * video, jadi same-origin menghasilkan STREAM_IP_MISMATCH. Same-origin
+ * hanya cadangan bila direct gagal (mis. CORS), dan hanya pada jalur itu
+ * URL video ditulis ulang ke /stream-proxy. Proxy CORS publik dilarang
+ * untuk stream (token terikat IP proxy).
  */
 
 const PROXIES = [
@@ -137,18 +140,20 @@ const sameOriginUrl = (path) => `${API_PROXY_BASE}${path.replace(/^\/api(?=\/)/,
  * ditulis ulang: token terkunci IP peminta JSON, jadi video harus dimuat
  * lewat jalur yang sama dengan JSON-nya.
  */
-async function requestWithRoute(path, { timeout = 12000, streamEndpoint = false } = {}) {
+async function requestWithRoute(path, { timeout = 12000, streamEndpoint = false, forceRoute = null } = {}) {
   const url = `${API_BASE_URL}${path}`;
-  const inflightKey = `${streamEndpoint ? 'stream:' : ''}${url}`;
+  const inflightKey = `${streamEndpoint ? 'stream:' : ''}${forceRoute || ''}:${url}`;
   if (fetchInflight.has(inflightKey)) return fetchInflight.get(inflightKey);
   const promise = (async () => {
     const same = USE_SAME_ORIGIN_PROXY ? ['same'] : [];
-    const routes = streamEndpoint
-      // Stream: same-origin (token + video lewat Vercel), cadangan langsung
-      // (token + video dari IP browser pengguna). Proxy CORS publik
-      // dilarang — token akan terikat IP proxy dan video ditolak.
-      ? [...same, ...same, 'direct']
-      : [...same, 'direct', ...PROXIES.keys()];
+    const routes = forceRoute
+      ? [forceRoute, forceRoute]
+      : streamEndpoint
+        // Stream: direct dulu (retry sekali) supaya token terikat IP
+        // browser pengguna dan video diputar direct no-referrer dari IP
+        // yang sama. Same-origin hanya cadangan terakhir.
+        ? ['direct', 'direct', ...same]
+        : [...same, 'direct', ...PROXIES.keys()];
     let lastError;
     for (let i = 0; i < routes.length; i += 1) {
       const route = routes[i];
@@ -417,11 +422,11 @@ const producers = {
       .sort((a, b) => (parseFloat(a.index) || 0) - (parseFloat(b.index) || 0));
   },
 
-  async animeStream(episodeId) {
+  async animeStream(episodeId, forceRoute = null) {
     // URL stream punya masa berlaku + kunci IP, jadi jangan di-cache lama.
     const { json, route } = await requestWithRoute(
       `/api/anime/stream/${encodeURIComponent(episodeId)}`,
-      { streamEndpoint: true },
+      { streamEndpoint: true, forceRoute },
     );
     const data = json.data || {};
     const servers = (Array.isArray(data.servers) ? data.servers : []).map((s, i) => ({
@@ -430,14 +435,16 @@ const producers = {
       name: s.name || 'Server',
       quality: s.quality || null,
       type: (s.type || 'direct').toLowerCase(),
-      // Video lewat jalur yang sama dengan JSON stream (kunci IP token):
-      // same-origin -> /stream-proxy/<token>; langsung -> URL API apa adanya.
+      // JSON direct -> stream_url host API apa adanya (IP sama dengan
+      // peminta JSON, diputar no-referrer). Hanya JSON same-origin yang
+      // ditulis ulang ke /stream-proxy. raw_url tidak pernah diproksi.
       url: proxifyStreamUrl(s.stream_url || s.url || s.embed_url || s.iframe || null, route),
-      rawUrl: proxifyStreamUrl(s.raw_url || null, route),
+      rawUrl: s.raw_url || null,
       downloadUrl: proxifyStreamUrl(s.download_url || null, route),
       expiresAt: s.expires_at || null,
     })).filter((s) => s.url);
     return {
+      route,
       episode: data.episode ? normalizeEpisode(data.episode) : null,
       episodeNext: data.episode_next ? normalizeEpisode(data.episode_next) : null,
       servers,

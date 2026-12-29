@@ -26,6 +26,7 @@ export default function AnimeDetail() {
   const anime = detail.data?.anime || fallbackAnime;
   const episodes = useMemo(() => detail.data?.episodes || [], [detail.data]);
 
+  const lastWatched = watchHistory.find((h) => h.animeId === String(id));
   useEffect(() => { if (anime) recordView(anime); }, [anime, recordView]);
   useEffect(() => { setVisible(60); setEpQuery(''); }, [id]);
   useEffect(() => {
@@ -37,7 +38,6 @@ export default function AnimeDetail() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [episodes.length, lastWatched?.episodeId]);
 
-  const lastWatched = watchHistory.find((h) => h.animeId === String(id));
   const shownEpisodes = useMemo(() => {
     let list = desc ? [...episodes].reverse() : episodes;
     if (epQuery.trim()) {
@@ -158,7 +158,13 @@ export default function AnimeDetail() {
           </div>
         </div>
 
-        {episodes.length === 0 ? (
+        {episodes.length === 0 && detail.loading ? (
+          <div className="mt-5 grid grid-cols-1 gap-2.5 sm:grid-cols-2 xl:grid-cols-3" aria-label="Lagi memuat episode">
+            {Array.from({ length: 6 }).map((_, i) => <div key={i} className="skeleton h-[68px] rounded-2xl" />)}
+          </div>
+        ) : episodes.length === 0 && detail.error ? (
+          <div className="mt-5"><ErrorState onRetry={detail.retry} message="Daftar episodenya belum bisa dimuat. Coba lagi ya." /></div>
+        ) : episodes.length === 0 ? (
           <div className="mt-5"><EmptyState title="Belum ada episode" message="Yah, episodenya belum tersedia. Coba lagi nanti ya." /></div>
         ) : shownEpisodes.length === 0 ? (
           <div className="mt-5"><EmptyState message="Episode yang lo cari nggak ketemu." /></div>

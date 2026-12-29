@@ -259,7 +259,7 @@ export default function SafeImage({
       <div
         ref={holderRef}
         aria-hidden="true"
-        className={`${className} min-h-16 bg-panel`}
+        className={`skeleton ${className} min-h-16`}
       />
     );
   }

@@ -7,7 +7,7 @@
  * Stream video (/stream-proxy/, /stream/, endpoint stream) tidak pernah
  * di-cache — token terkunci IP dan kedaluwarsa.
  */
-const VERSION = 'v2';
+const VERSION = 'v3';
 const IMG_CACHE = `yorunime-img-${VERSION}`;
 const ASSET_CACHE = `yorunime-assets-${VERSION}`;
 const API_CACHE = `yorunime-api-${VERSION}`;

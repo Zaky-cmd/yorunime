@@ -13,7 +13,7 @@ const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
  * Sumber embed/iframe ditangani di halaman Watch.
  */
 const VideoPlayer = forwardRef(function VideoPlayer(
-  { src, poster, startAt = 0, onProgress, onEnded, onNext, onPrev, hasNext, hasPrev, theater, onStall, fallbackSrc },
+  { src, poster, startAt = 0, onProgress, onEnded, onNext, onPrev, hasNext, hasPrev, theater, onStall, fallbackSrc, onFatalError },
   ref,
 ) {
   const videoRef = useRef(null);
@@ -30,6 +30,8 @@ const VideoPlayer = forwardRef(function VideoPlayer(
   const [showControls, setShowControls] = useState(true);
   const [fullscreen, setFullscreen] = useState(false);
   const [flash, setFlash] = useState(null);
+  const [failed, setFailed] = useState(false);
+  const triedFallbackRef = useRef(false);
   const stallRef = useRef({ since: null, fired: false, lastTime: 0 });
 
   useImperativeHandle(ref, () => ({
@@ -44,6 +46,8 @@ const VideoPlayer = forwardRef(function VideoPlayer(
     let hls;
     let cancelled = false;
     setWaiting(true);
+    setFailed(false);
+    triedFallbackRef.current = false;
     stallRef.current = { since: Date.now(), fired: false, lastTime: 0 };
     const isHls = /\.m3u8(\?|$)/i.test(src);
     if (isHls && !video.canPlayType('application/vnd.apple.mpegurl')) {
@@ -64,11 +68,19 @@ const VideoPlayer = forwardRef(function VideoPlayer(
     // jalur ini lolos, sama seperti proxy gambar yang tidak mengirim referer situs.
     video.referrerPolicy = 'no-referrer';
     const onError = () => {
-      if (fallbackSrc && video.src !== fallbackSrc) {
+      // Error mentah server (mis. JSON 403 STREAM_IP_MISMATCH) tidak pernah
+      // ditampilkan: coba raw_url dulu, lalu beri tahu parent untuk ambil
+      // ulang JSON stream lewat jalur lain sekali.
+      if (fallbackSrc && !triedFallbackRef.current && video.src !== fallbackSrc) {
+        triedFallbackRef.current = true;
         setWaiting(true);
         video.src = fallbackSrc;
         video.load();
+        return;
       }
+      setWaiting(false);
+      setFailed(true);
+      onFatalError?.();
     };
     video.addEventListener('error', onError, true);
     const onLoaded = () => {
@@ -200,14 +212,21 @@ const VideoPlayer = forwardRef(function VideoPlayer(
         </div>
       )}
 
-      {waiting && (
+      {failed && (
+        <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/70 px-6 text-center">
+          <p className="font-bold text-white">Yah, videonya belum bisa diputar</p>
+          <p className="max-w-sm text-sm text-zinc-400">Lagi kucoba jalur lain, atau ganti kualitas/server di bawah ya.</p>
+        </div>
+      )}
+
+      {waiting && !failed && (
         <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/35">
           <Loader2 className="h-10 w-10 animate-spin text-electric" />
           <p className="text-sm text-zinc-300">Lagi nyiapin tontonan buat lo…</p>
         </div>
       )}
 
-      {!playing && !waiting && (
+      {!playing && !waiting && !failed && (
         <button onClick={togglePlay} aria-label="Putar"
           className="absolute inset-0 flex items-center justify-center bg-black/25">
           <span className="flex h-[72px] w-[72px] items-center justify-center rounded-full bg-violet2 text-white shadow-glow transition hover:scale-105 active:scale-95">
