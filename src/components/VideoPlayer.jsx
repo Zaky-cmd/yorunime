@@ -13,7 +13,7 @@ const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
  * Sumber embed/iframe ditangani di halaman Watch.
  */
 const VideoPlayer = forwardRef(function VideoPlayer(
-  { src, poster, startAt = 0, onProgress, onEnded, onNext, onPrev, hasNext, hasPrev, theater, onStall, fallbackSrc, onFatalError, hlsHint = false, autoSkipOpening = false, onSkipOpening },
+  { src, poster, startAt = 0, onProgress, onEnded, onNext, onPrev, hasNext, hasPrev, theater, onStall, fallbackSrc, onFatalError, hlsHint = false, autoSkipOpening = false, onSkipOpening, reloadNonce = 0 },
   ref,
 ) {
   const videoRef = useRef(null);
@@ -31,6 +31,7 @@ const VideoPlayer = forwardRef(function VideoPlayer(
   const [fullscreen, setFullscreen] = useState(false);
   const [flash, setFlash] = useState(null);
   const [failed, setFailed] = useState(false);
+  const [hasPlayed, setHasPlayed] = useState(false);
   const triedFallbackRef = useRef(false);
   const stallRef = useRef({ since: null, fired: false, lastTime: 0 });
   const autoSkippedRef = useRef(false);
@@ -97,11 +98,13 @@ const VideoPlayer = forwardRef(function VideoPlayer(
       video.removeEventListener('loadedmetadata', onLoaded);
       video.removeEventListener('error', onError, true);
       if (hls) hls.destroy();
-      video.removeAttribute('src');
-      video.load();
+      // Jangan removeAttribute/load di sini: cleanup ini juga jalan saat
+      // ganti server, dan mengosongkan src membuat frame hitam. Elemen
+      // video yang sama dipakai ulang, frame terakhir tetap tampil
+      // sampai sumber baru siap.
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [src]);
+  }, [src, reloadNonce]);
 
   // Buffering lama tanpa progress: beri tahu parent agar turun kualitas.
   useEffect(() => {
@@ -110,13 +113,24 @@ const VideoPlayer = forwardRef(function VideoPlayer(
       const st = stallRef.current;
       if (!v || st.fired || !st.since) return;
       if (v.currentTime > st.lastTime + 0.25) { st.lastTime = v.currentTime; st.since = Date.now(); return; }
-      if (!v.paused && Date.now() - st.since > 8000) { st.fired = true; onStall?.(); }
+      if (!v.paused && Date.now() - st.since > 8000) {
+        // Stall bukan error: jangan ganti server/remount (itu yang membuat
+        // black screen). Pertahankan frame, coba lanjutkan pemutaran, dan
+        // beri tahu parent sekali untuk toast saja.
+        st.since = Date.now();
+        if (!st.fired) { st.fired = true; onStall?.(); }
+        v.play().catch(() => {});
+      }
     }, 1000);
     return () => clearInterval(t);
   }, [onStall]);
 
   useEffect(() => {
-    const onFs = () => setFullscreen(Boolean(document.fullscreenElement));
+    const onFs = () => {
+      const fs = Boolean(document.fullscreenElement);
+      setFullscreen(fs);
+      if (!fs) { try { screen.orientation?.unlock?.(); } catch { /* abaikan */ } }
+    };
     document.addEventListener('fullscreenchange', onFs);
     return () => document.removeEventListener('fullscreenchange', onFs);
   }, []);
@@ -156,9 +170,18 @@ const VideoPlayer = forwardRef(function VideoPlayer(
     pokeControls();
   }, [onSkipOpening, pokeControls]);
 
-  const toggleFullscreen = useCallback(() => {
-    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
-    else wrapRef.current?.requestFullscreen?.().catch(() => {});
+  const toggleFullscreen = useCallback(async () => {
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+        try { screen.orientation?.unlock?.(); } catch { /* abaikan */ }
+      } else {
+        await wrapRef.current?.requestFullscreen?.();
+        // HP: kunci landscape agar video memenuhi layar; browser yang
+        // menolak (mis. iOS) jatuh aman ke fullscreen biasa.
+        try { await screen.orientation?.lock?.('landscape'); } catch { /* abaikan */ }
+      }
+    } catch { /* fullscreen ditolak browser */ }
   }, []);
 
   // Keyboard shortcuts
@@ -198,6 +221,7 @@ const VideoPlayer = forwardRef(function VideoPlayer(
         ref={videoRef}
         poster={poster ? preferredImageUrl(poster) : undefined}
         playsInline
+        disablePictureInPicture
         preload="auto"
         referrerPolicy="no-referrer"
         className="h-full w-full"
@@ -206,7 +230,7 @@ const VideoPlayer = forwardRef(function VideoPlayer(
         onPlay={() => { setPlaying(true); pokeControls(); }}
         onPause={() => { setPlaying(false); setShowControls(true); }}
         onWaiting={() => setWaiting(true)}
-        onPlaying={() => setWaiting(false)}
+        onPlaying={() => { setWaiting(false); setHasPlayed(true); }}
         onCanPlay={() => setWaiting(false)}
         onDurationChange={(e) => setDuration(e.target.duration || 0)}
         onTimeUpdate={(e) => {
@@ -240,12 +264,17 @@ const VideoPlayer = forwardRef(function VideoPlayer(
         </div>
       )}
 
-      {waiting && !failed && (
+      {waiting && !failed && (hasPlayed ? (
+        <div className="pointer-events-none absolute right-3 top-3 flex items-center gap-2 rounded-full bg-black/55 px-3 py-1.5">
+          <Loader2 className="h-4 w-4 animate-spin text-electric" />
+          <span className="text-xs text-zinc-200">Buffering…</span>
+        </div>
+      ) : (
         <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/35">
           <Loader2 className="h-10 w-10 animate-spin text-electric" />
           <p className="text-sm text-zinc-300">Lagi nyiapin tontonan buat lo…</p>
         </div>
-      )}
+      ))}
 
       {!playing && !waiting && !failed && (
         <button onClick={togglePlay} aria-label="Putar"
@@ -253,13 +282,6 @@ const VideoPlayer = forwardRef(function VideoPlayer(
           <span className="flex h-[72px] w-[72px] items-center justify-center rounded-full bg-violet2 text-white shadow-glow transition hover:scale-105 active:scale-95">
             <Play className="ml-1 h-8 w-8 fill-current" />
           </span>
-        </button>
-      )}
-
-      {time < 150 && duration > 240 && !failed && (
-        <button onClick={skipOpening}
-          className="absolute bottom-24 right-4 z-10 inline-flex items-center gap-2 rounded-full bg-violet2 px-5 py-2.5 text-sm font-bold text-white shadow-glow transition hover:bg-violet-500 active:scale-95 sm:bottom-28 sm:right-6">
-          <SkipOpeningIcon className="h-4 w-4" /> Skip Opening
         </button>
       )}
 
@@ -315,11 +337,13 @@ const VideoPlayer = forwardRef(function VideoPlayer(
           <span className="ml-1 text-xs font-medium tabular-nums text-zinc-300 sm:text-sm">
             {formatTime(time)} <span className="text-zinc-500">/ {formatTime(duration)}</span>
           </span>
-          <button onClick={skipOpening} aria-label="Skip opening 85 detik" title="Skip Opening (+85 detik, tombol S)"
-            className="ml-1 hidden h-10 items-center gap-1 rounded-full px-2.5 text-xs font-bold text-white transition hover:bg-white/15 active:scale-90 min-[420px]:flex">
-            <SkipOpeningIcon className="h-4 w-4" /> +85s
-          </button>
           <div className="ml-auto flex items-center gap-1.5 sm:gap-2.5">
+            {time < 150 && duration > 240 && !failed && (
+              <button onClick={skipOpening} aria-label="Skip opening" title="Skip Opening (+85 detik, tombol S)"
+                className="flex h-9 items-center gap-1 rounded-full bg-violet2 px-2.5 text-xs font-bold text-white shadow-glow transition hover:bg-violet-500 active:scale-95">
+                <SkipOpeningIcon className="h-3.5 w-3.5" /> Skip OP
+              </button>
+            )}
             <label className="flex items-center gap-1.5 rounded-full bg-white/10 px-2.5 py-1.5 text-xs font-semibold text-white">
               <Gauge className="h-4 w-4" />
               <select

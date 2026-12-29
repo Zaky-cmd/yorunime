@@ -68,6 +68,7 @@ export default function Watch() {
     const nextServer = servers[idx + 1];
     if (nextServer && fatalRef.current < 3) {
       fatalRef.current += 1;
+      resumeRef.current = playerRef.current?.getTime() || resumeRef.current;
       showToast(`Server ${activeServer?.name || ''} macet, nyoba ${nextServer.name}…`);
       setServerKey(nextServer.key);
       return;
@@ -154,7 +155,8 @@ export default function Watch() {
       ) : (
         <VideoPlayer
           ref={playerRef}
-          key={`${episodeId}-${activeServer.key}-${playNonce}`}
+          key={episodeId}
+          reloadNonce={playNonce}
           src={activeServer.url}
           poster={anime?.cover || anime?.poster}
           startAt={resumeRef.current}
@@ -169,14 +171,7 @@ export default function Watch() {
           hlsHint={Boolean(activeServer.hlsHint)}
           autoSkipOpening={Boolean(settings.autoSkipOpening)}
           onSkipOpening={() => showToast('Opening diskip, gas nonton!')}
-          onStall={() => {
-            const idx = servers.findIndex((srv) => srv.key === activeServer.key);
-            const nextServer = servers[idx + 1];
-            if (nextServer) {
-              showToast(`Koneksi lagi lambat, nyoba server ${nextServer.name}.`);
-              setServerKey(nextServer.key);
-            }
-          }}
+          onStall={() => showToast('Koneksi lagi lambat, videonya lagi buffering…')}
         />
       )}
 
@@ -248,7 +243,7 @@ export default function Watch() {
                 <p className="text-xs font-bold uppercase tracking-wide text-zinc-500">{group.title}</p>
                 <div className="mt-2 flex flex-wrap gap-2">
                   {group.items.map((s) => (
-                    <button key={s.key} onClick={() => { setServerKey(s.key); setVideoFailed(false); fatalRef.current = 0; }} aria-pressed={activeServer?.key === s.key}
+                    <button key={s.key} onClick={() => { resumeRef.current = playerRef.current?.getTime() || resumeRef.current; setServerKey(s.key); setVideoFailed(false); fatalRef.current = 0; }} aria-pressed={activeServer?.key === s.key}
                       className={`rounded-full px-4 py-2 text-sm font-semibold transition active:scale-95 ${
                         activeServer?.key === s.key
                           ? 'bg-violet2 text-white shadow-glow'
