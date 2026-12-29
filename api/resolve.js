@@ -109,7 +109,7 @@ async function pipeMedia(req, res, mediaUrl, { referer, cookie } = {}) {
           ...(req.headers.range ? { Range: req.headers.range } : {}),
           ...extra,
         },
-      }, 15000);
+      }, 9000);
     } catch {
       lastStatus = 502;
       continue;
@@ -246,7 +246,15 @@ export default async function handler(req, res) {
     return;
   }
   const cookie = cookieHeader(page);
-  for (const candidate of candidates.slice(0, 3)) {
+  const seenItag = new Set();
+  const uniqueCandidates = candidates.filter((c) => {
+    const itag = c.searchParams.get('itag');
+    if (!itag) return true;
+    if (seenItag.has(itag)) return false;
+    seenItag.add(itag);
+    return true;
+  });
+  for (const candidate of uniqueCandidates.slice(0, 2)) {
     const result = await pipeMedia(req, res, candidate, { referer: page.url || embed.href, cookie });
     if (result === true) return;
   }
