@@ -1,6 +1,5 @@
-import { useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { motion } from 'framer-motion';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 
 export function SectionHeader({ title, subtitle, to, icon: Icon }) {
@@ -47,17 +46,33 @@ export function Carousel({ children, label }) {
   );
 }
 
-export const fadeUp = {
-  initial: { opacity: 0 },
-  whileInView: { opacity: 1 },
-  viewport: { once: true, margin: '-40px' },
-  transition: { duration: 0.3, ease: 'easeOut' },
-};
+export function Reveal({ children, className }) {
+  return <section className={`cv-section anim-fade-in ${className || ''}`}>{children}</section>;
+}
 
-export function Reveal({ children, className, delay = 0 }) {
+/**
+ * Section di bawah fold: anaknya baru dirender saat mendekati viewport,
+ * supaya DOM awal home kecil dan scroll ringan di HP.
+ */
+export function LazySection({ children, className, eager = false }) {
+  const ref = useRef(null);
+  const [show, setShow] = useState(eager);
+  useEffect(() => {
+    if (show) return undefined;
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === 'undefined') { setShow(true); return undefined; }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) { setShow(true); observer.disconnect(); }
+      },
+      { rootMargin: '900px 0px' },
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [show]);
   return (
-    <motion.section {...fadeUp} transition={{ ...fadeUp.transition, delay }} className={`cv-section ${className || ''}`}>
-      {children}
-    </motion.section>
+    <section ref={ref} className={className}>
+      {show ? children : <div aria-hidden="true" className="min-h-[320px]" />}
+    </section>
   );
 }

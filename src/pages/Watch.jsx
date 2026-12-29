@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { motion } from 'framer-motion';
 import {
   Bookmark, BookmarkCheck, ChevronLeft, Download, ListVideo, MonitorPlay,
   RectangleHorizontal, Server, SkipBack, SkipForward, ToggleLeft, ToggleRight,
 } from 'lucide-react';
-import { api } from '../services/api';
+import { api, cacheKey, peekCache } from '../services/api';
 import { useApi } from '../hooks/useApi';
 import { useLibrary } from '../context/LibraryContext';
 import VideoPlayer from '../components/VideoPlayer';
@@ -23,8 +22,10 @@ export default function Watch() {
   const playerRef = useRef(null);
   const resumeRef = useRef(0);
 
-  const detail = useApi(() => api.animeDetail(animeId), [animeId]);
-  const stream = useApi(() => api.animeStream(episodeId), [episodeId]);
+  const detail = useApi(() => api.animeDetail(animeId), [animeId],
+    { initial: peekCache(cacheKey('animeDetail', animeId)) });
+  const stream = useApi(() => api.animeStream(episodeId), [episodeId],
+    { initial: peekCache(cacheKey('animeStream', episodeId)) });
 
   const anime = detail.data?.anime;
   const episodes = useMemo(() => detail.data?.episodes || [], [detail.data]);
@@ -36,10 +37,24 @@ export default function Watch() {
     : stream.data?.episodeNext || null;
 
   const servers = stream.data?.servers || [];
-  const activeServer = servers.find((s) => s.key === serverKey)
-    || servers.find((s) => s.quality === '720p')
-    || servers[servers.length - 1]
-    || servers[0];
+  const qualityNum = (srv) => parseInt(srv.quality, 10) || 0;
+  const pickDefaultServer = () => {
+    if (!servers.length) return null;
+    const pref = settings.quality;
+    if (pref) {
+      const byPref = servers.find((srv) => srv.quality === pref);
+      if (byPref) return byPref;
+    }
+    // Mobile / koneksi lambat / hemat data: mulai rendah biar cepat jalan,
+    // pengguna bisa naikkan manual dan pilihannya diingat.
+    const conn = navigator.connection;
+    const slow = conn?.saveData || ['slow-2g', '2g', '3g'].includes(conn?.effectiveType);
+    const mobile = window.innerWidth < 768;
+    const target = slow ? 360 : mobile ? 480 : 720;
+    const sorted = [...servers].sort((a, b) => qualityNum(a) - qualityNum(b));
+    return sorted.find((srv) => qualityNum(srv) >= target) || sorted[sorted.length - 1];
+  };
+  const activeServer = servers.find((srv) => srv.key === serverKey) || pickDefaultServer();
 
   useEffect(() => { setServerKey(null); }, [episodeId]);
 
@@ -65,6 +80,14 @@ export default function Watch() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [anime?.id, current?.id]);
 
+  useEffect(() => {
+    if (!stream.data || !next?.id) return undefined;
+    const idle = window.requestIdleCallback || ((fn) => setTimeout(fn, 1500));
+    const handle = idle(() => api.prefetchStream(next.id));
+    return () => { if (window.cancelIdleCallback) window.cancelIdleCallback(handle); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stream.data, next?.id]);
+
   const goEpisode = useCallback((ep) => {
     if (ep) navigate(`/nonton/${animeId}/${ep.id}`);
   }, [animeId, navigate]);
@@ -76,7 +99,7 @@ export default function Watch() {
     }
   }, [settings.autoNext, next, goEpisode, showToast]);
 
-  if (detail.loading || stream.loading) {
+  if (stream.loading && !stream.data) {
     return (
       <div className={theater ? '' : 'mx-auto max-w-5xl'}>
         <div className="skeleton aspect-video w-full rounded-3xl" />
@@ -132,10 +155,19 @@ export default function Watch() {
           onPrev={() => goEpisode(prev)}
           onProgress={saveProgress}
           onEnded={handleEnded}
+          onStall={() => {
+            const lower = servers
+              .filter((srv) => srv.name === activeServer.name && qualityNum(srv) < qualityNum(activeServer))
+              .sort((a, b) => qualityNum(b) - qualityNum(a))[0];
+            if (lower) {
+              showToast(`Koneksi lagi lambat, turun ke ${lower.quality} biar lancar.`);
+              setServerKey(lower.key);
+            }
+          }}
         />
       )}
 
-      <motion.div initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.4 }}>
+      <div className="anim-fade-up">
         <div className="mt-5 flex flex-wrap items-start justify-between gap-4">
           <div className="min-w-0">
             <h1 className="text-xl font-extrabold tracking-tight sm:text-2xl">
@@ -183,7 +215,7 @@ export default function Watch() {
             </h2>
             <div className="mt-3 flex flex-wrap gap-2">
               {servers.map((s) => (
-                <button key={s.key} onClick={() => setServerKey(s.key)} aria-pressed={activeServer?.key === s.key}
+                <button key={s.key} onClick={() => { setServerKey(s.key); if (s.quality) updateSettings({ quality: s.quality }); }} aria-pressed={activeServer?.key === s.key}
                   className={`rounded-full px-4 py-2 text-sm font-semibold transition active:scale-95 ${
                     activeServer?.key === s.key
                       ? 'bg-violet2 text-white shadow-glow'
@@ -208,6 +240,7 @@ export default function Watch() {
             <div className="thin-scrollbar mt-4 grid max-h-[420px] grid-cols-4 gap-2 overflow-y-auto pr-1 sm:grid-cols-6 md:grid-cols-8 lg:grid-cols-10">
               {episodes.map((ep) => (
                 <Link key={ep.id} to={`/nonton/${animeId}/${ep.id}`}
+                  onPointerDown={() => api.prefetchStream(ep.id)}
                   aria-current={ep.id === String(episodeId) ? 'true' : undefined}
                   className={`rounded-xl py-2.5 text-center text-sm font-bold transition active:scale-95 ${
                     ep.id === String(episodeId)
@@ -220,7 +253,7 @@ export default function Watch() {
             </div>
           </section>
         )}
-      </motion.div>
+      </div>
     </div>
   );
 }

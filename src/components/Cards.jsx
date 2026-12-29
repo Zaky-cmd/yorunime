@@ -4,8 +4,9 @@ import { Bookmark, BookmarkCheck, BookOpen, Eye, ImageOff, Play, Star } from 'lu
 import { compact, statusLabel } from '../utils/format';
 import { useLibrary } from '../context/LibraryContext';
 import SafeImage from './SafeImage';
+import { api } from '../services/api';
 
-export function PosterImage({ src, alt, className = '', width = 360, quality }) {
+export function PosterImage({ src, alt, className = '', width = 300, quality = 75 }) {
   return (
     <SafeImage
       src={src}
@@ -44,7 +45,8 @@ export const AnimeCard = memo(function AnimeCard({ anime, fluid = false }) {
   const views = compact(anime.views);
   return (
     <div className={`${fluid ? '' : 'w-[132px] shrink-0 snap-start sm:w-[156px] lg:w-[172px]'} lg:transition-transform lg:duration-200 lg:hover:-translate-y-1`}>
-      <Link to={`/anime/${anime.id}`} className="group block" aria-label={anime.title}>
+      <Link to={`/anime/${anime.id}`} state={{ anime }} className="group block" aria-label={anime.title}
+        onPointerDown={() => { api.prefetchAnimeDetail(anime.id); import('../pages/AnimeDetail').catch(() => {}); }}>
         <div className="relative overflow-hidden rounded-2xl border border-white/[0.06] bg-panel lg:shadow-card">
           <PosterImage src={[anime.poster, anime.cover]} alt={anime.title}
             className="aspect-[2/3] w-full object-cover lg:transition-transform lg:duration-500 lg:group-hover:scale-[1.07]" />
@@ -80,7 +82,8 @@ export const ComicCard = memo(function ComicCard({ comic, fluid = false }) {
   const views = compact(comic.views);
   return (
     <div className={`${fluid ? '' : 'w-[132px] shrink-0 snap-start sm:w-[156px] lg:w-[172px]'} lg:transition-transform lg:duration-200 lg:hover:-translate-y-1`}>
-      <Link to={`/komik/${comic.id}`} state={{ comic }} className="group block" aria-label={comic.title}>
+      <Link to={`/komik/${comic.id}`} state={{ comic }} className="group block" aria-label={comic.title}
+        onPointerDown={() => { api.prefetchComic(comic.id); import('../pages/ComicDetail').catch(() => {}); }}>
         <div className="relative overflow-hidden rounded-2xl border border-white/[0.06] bg-panel lg:shadow-card">
           <PosterImage src={[comic.poster, comic.cover]} alt={comic.title}
             className="aspect-[2/3] w-full object-cover lg:transition-transform lg:duration-500 lg:group-hover:scale-[1.07]" />

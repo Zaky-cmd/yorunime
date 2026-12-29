@@ -1,5 +1,4 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
 import { CheckCircle2 } from 'lucide-react';
 import { load, save } from '../utils/storage';
 
@@ -100,22 +99,16 @@ export function LibraryProvider({ children }) {
   return (
     <LibraryContext.Provider value={value}>
       {children}
-      <AnimatePresence>
-        {toast && (
-          <motion.div
+      {toast && (
+          <div
             key={toast.id}
-            initial={{ opacity: 0, y: 24, scale: 0.96 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 12, scale: 0.98 }}
-            transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
-            className="fixed bottom-24 left-1/2 z-[90] flex -translate-x-1/2 items-center gap-2 rounded-full border border-white/10 bg-panel/95 px-4 py-2.5 text-sm font-medium text-white shadow-card backdrop-blur lg:bottom-8"
+            className="anim-toast fixed bottom-24 left-1/2 z-[90] flex items-center gap-2 rounded-full border border-white/10 bg-panel/95 px-4 py-2.5 text-sm font-medium text-white shadow-card lg:bottom-8"
             role="status"
           >
             <CheckCircle2 className="h-4 w-4 text-electric" />
             {toast.message}
-          </motion.div>
+          </div>
         )}
-      </AnimatePresence>
     </LibraryContext.Provider>
   );
 }

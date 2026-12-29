@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { AnimatePresence, motion } from 'framer-motion';
 import { Bookmark, BookmarkCheck, CalendarDays, ChevronLeft, ChevronRight, Eye, Info, Play } from 'lucide-react';
 import { compact, statusLabel, truncate } from '../utils/format';
 import { useLibrary } from '../context/LibraryContext';
 import { useReducedMotion } from '../hooks/useApi';
-import SafeImage from './SafeImage';
+import SafeImage, { preferredImageUrl } from './SafeImage';
+import { api } from '../services/api';
 
 export default function HeroBanner({ items }) {
   const [index, setIndex] = useState(0);
@@ -20,42 +20,39 @@ export default function HeroBanner({ items }) {
     return () => clearInterval(t);
   }, [reduced, slides.length]);
 
+  useEffect(() => {
+    const next = slides[(index + 1) % Math.max(slides.length, 1)];
+    const idle = window.requestIdleCallback || ((fn) => setTimeout(fn, 600));
+    const handle = idle(() => {
+      if (next?.cover) { const img = new Image(); img.src = preferredImageUrl(next.cover); }
+      if (current?.id) api.prefetchAnimeDetail(current.id);
+    });
+    return () => { if (window.cancelIdleCallback) window.cancelIdleCallback(handle); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [index]);
+
   if (!current) return null;
   const saved = isBookmarked('anime', current.id);
 
   return (
     <section className="relative overflow-hidden rounded-3xl border border-white/[0.07] shadow-card" aria-label="Anime pilihan">
       <div className="relative h-[58vh] min-h-[400px] lg:h-[64vh]">
-        <AnimatePresence mode="popLayout">
-          <motion.div
-            key={current.id}
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.8, ease: [0.22, 1, 0.36, 1] }}
-            className="absolute inset-0"
-          >
-            <SafeImage src={[current.cover, current.poster]} alt="" loading="eager" width={960}
-              className="h-full w-full object-cover" />
-          </motion.div>
-        </AnimatePresence>
+        <div key={current.id} className="anim-hero absolute inset-0">
+          <SafeImage src={[current.cover, current.poster]} alt="" loading="eager" width={960}
+            className="h-full w-full object-cover" />
+        </div>
         <div className="absolute inset-0 bg-gradient-to-t from-ink via-ink/45 to-transparent" />
         <div className="absolute inset-0 bg-gradient-to-r from-ink/90 via-ink/30 to-transparent" />
 
         <div className="absolute inset-x-0 bottom-0 flex items-end gap-5 p-5 sm:p-8">
-          <motion.div
+          <div
             key={`poster-${current.id}`}
-            initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5 }}
-            className="hidden w-36 shrink-0 overflow-hidden rounded-2xl border border-white/15 shadow-card md:block lg:w-44"
+            className="anim-fade-up hidden w-36 shrink-0 overflow-hidden rounded-2xl border border-white/15 shadow-card md:block lg:w-44"
           >
             <SafeImage src={[current.poster, current.cover]} alt={current.title} loading="eager" width={360}
               className="aspect-[2/3] w-full object-cover" />
-          </motion.div>
-          <AnimatePresence mode="wait">
-            <motion.div key={current.id}
-              initial={{ opacity: 0, y: 18 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10 }}
-              transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
-              className="min-w-0 max-w-2xl">
+          </div>
+          <div key={current.id} className="anim-fade-up min-w-0 max-w-2xl">
               <span className="inline-flex items-center gap-1.5 rounded-full bg-violet2/90 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-white shadow-glow">
                 Lagi Trending
               </span>
@@ -78,11 +75,13 @@ export default function HeroBanner({ items }) {
                 </p>
               )}
               <div className="mt-5 flex flex-wrap items-center gap-3">
-                <Link to={`/anime/${current.id}`}
+                <Link to={`/anime/${current.id}`} state={{ anime: current }}
+                  onPointerDown={() => api.prefetchAnimeDetail(current.id)}
                   className="inline-flex items-center gap-2 rounded-full bg-violet2 px-6 py-3 text-sm font-bold text-white shadow-glow transition hover:bg-violet-500 active:scale-95">
                   <Play className="h-5 w-5 fill-current" /> Gas Nonton!
                 </Link>
-                <Link to={`/anime/${current.id}`}
+                <Link to={`/anime/${current.id}`} state={{ anime: current }}
+                  onPointerDown={() => api.prefetchAnimeDetail(current.id)}
                   className="glass inline-flex items-center gap-2 rounded-full px-5 py-3 text-sm font-semibold text-white transition hover:bg-white/10 active:scale-95">
                   <Info className="h-5 w-5" /> Detail
                 </Link>
@@ -91,8 +90,7 @@ export default function HeroBanner({ items }) {
                   {saved ? <BookmarkCheck className="h-5 w-5" /> : <Bookmark className="h-5 w-5" />}
                 </button>
               </div>
-            </motion.div>
-          </AnimatePresence>
+          </div>
         </div>
 
         {slides.length > 1 && (

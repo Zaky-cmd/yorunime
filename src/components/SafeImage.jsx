@@ -30,7 +30,7 @@ import { useEffect, useRef, useState } from 'react';
 
 const STREAM_HOST = 'anime.haidarxd.my.id';
 const ROUTE_KEY = 'yorunime-image-route-v2';
-const MAX_CONCURRENT = 8;
+const MAX_CONCURRENT = 10;
 const ATTEMPT_TIMEOUT_MS = 8000;
 const RETRY_DELAY_MS = 2500;
 
@@ -177,9 +177,12 @@ export default function SafeImage({
   loading = 'lazy',
   fallback = null,
   onClick,
-  width = 360,
+  width: widthProp = 360,
   quality = 78,
 }) {
+  const width = widthProp >= 900 && typeof window !== 'undefined'
+    ? Math.min(widthProp, Math.max(640, Math.ceil((window.innerWidth * 1.6) / 10) * 10))
+    : widthProp;
   const candidates = (Array.isArray(src) ? src : [src]).filter(Boolean);
   const candidatesKey = candidates.join('|');
   const [route, setRoute] = useState(() => {

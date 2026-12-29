@@ -1,5 +1,4 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
 import {
   FastForward, Gauge, Loader2, Maximize, Minimize, Pause, Play, Rewind,
   SkipBack, SkipForward, Volume2, VolumeX,
@@ -14,7 +13,7 @@ const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
  * Sumber embed/iframe ditangani di halaman Watch.
  */
 const VideoPlayer = forwardRef(function VideoPlayer(
-  { src, poster, startAt = 0, onProgress, onEnded, onNext, onPrev, hasNext, hasPrev, theater },
+  { src, poster, startAt = 0, onProgress, onEnded, onNext, onPrev, hasNext, hasPrev, theater, onStall },
   ref,
 ) {
   const videoRef = useRef(null);
@@ -31,6 +30,7 @@ const VideoPlayer = forwardRef(function VideoPlayer(
   const [showControls, setShowControls] = useState(true);
   const [fullscreen, setFullscreen] = useState(false);
   const [flash, setFlash] = useState(null);
+  const stallRef = useRef({ since: null, fired: false, lastTime: 0 });
 
   useImperativeHandle(ref, () => ({
     seekTo: (t) => { if (videoRef.current) videoRef.current.currentTime = t; },
@@ -44,6 +44,7 @@ const VideoPlayer = forwardRef(function VideoPlayer(
     let hls;
     let cancelled = false;
     setWaiting(true);
+    stallRef.current = { since: Date.now(), fired: false, lastTime: 0 };
     const isHls = /\.m3u8(\?|$)/i.test(src);
     if (isHls && !video.canPlayType('application/vnd.apple.mpegurl')) {
       import('hls.js').then(({ default: Hls }) => {
@@ -74,6 +75,18 @@ const VideoPlayer = forwardRef(function VideoPlayer(
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [src]);
+
+  // Buffering lama tanpa progress: beri tahu parent agar turun kualitas.
+  useEffect(() => {
+    const t = setInterval(() => {
+      const v = videoRef.current;
+      const st = stallRef.current;
+      if (!v || st.fired || !st.since) return;
+      if (v.currentTime > st.lastTime + 0.25) { st.lastTime = v.currentTime; st.since = Date.now(); return; }
+      if (!v.paused && Date.now() - st.since > 8000) { st.fired = true; onStall?.(); }
+    }, 1000);
+    return () => clearInterval(t);
+  }, [onStall]);
 
   useEffect(() => {
     const onFs = () => setFullscreen(Boolean(document.fullscreenElement));
@@ -146,7 +159,7 @@ const VideoPlayer = forwardRef(function VideoPlayer(
         ref={videoRef}
         poster={poster ? preferredImageUrl(poster) : undefined}
         playsInline
-        preload="metadata"
+        preload="auto"
         className="h-full w-full"
         onClick={togglePlay}
         onDoubleClick={toggleFullscreen}
@@ -166,17 +179,13 @@ const VideoPlayer = forwardRef(function VideoPlayer(
         onEnded={() => { onProgress?.(duration, duration); onEnded?.(); }}
       />
 
-      <AnimatePresence>
-        {flash && (
-          <motion.div key={flash + Date.now()} initial={{ opacity: 0.9, scale: 0.8 }} animate={{ opacity: 0, scale: 1.25 }}
-            exit={{ opacity: 0 }} transition={{ duration: 0.45 }}
-            className="pointer-events-none absolute inset-0 flex items-center justify-center">
-            <span className="flex h-20 w-20 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur">
-              {flash === 'play' ? <Play className="ml-1 h-9 w-9 fill-current" /> : <Pause className="h-9 w-9 fill-current" />}
-            </span>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      {flash && (
+        <div key={flash} className="anim-flash pointer-events-none absolute inset-0 flex items-center justify-center">
+          <span className="flex h-20 w-20 items-center justify-center rounded-full bg-black/55 text-white">
+            {flash === 'play' ? <Play className="ml-1 h-9 w-9 fill-current" /> : <Pause className="h-9 w-9 fill-current" />}
+          </span>
+        </div>
+      )}
 
       {waiting && (
         <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/35">

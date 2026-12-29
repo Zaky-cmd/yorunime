@@ -1,12 +1,12 @@
 import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { BookOpen, Clapperboard, Flame, History, Play, Sparkles, TrendingUp } from 'lucide-react';
-import { api } from '../services/api';
+import { api, cacheKey, peekCache } from '../services/api';
 import { useApi } from '../hooks/useApi';
 import { useLibrary } from '../context/LibraryContext';
 import HeroBanner from '../components/HeroBanner';
 import { AnimeCard, ComicCard, PosterImage } from '../components/Cards';
-import { Carousel, Reveal, SectionHeader } from '../components/Section';
+import { Carousel, LazySection, Reveal, SectionHeader } from '../components/Section';
 import { ErrorState, HeroSkeleton, RowSkeleton } from '../components/States';
 import { timeAgo } from '../utils/format';
 
@@ -110,8 +110,8 @@ function ContinueRows() {
 }
 
 export default function Home() {
-  const anime = useApi(() => api.animeHome(), []);
-  const comic = useApi(() => api.comicHome(), []);
+  const anime = useApi(() => api.animeHome(), [], { initial: peekCache(cacheKey('animeHome')) });
+  const comic = useApi(() => api.comicHome(), [], { initial: peekCache(cacheKey('comicHome')) });
   const { settings } = useLibrary();
 
   const heroItems = useMemo(() => {
@@ -144,7 +144,7 @@ export default function Home() {
         </div>
       )}
       {anime.data?.sections?.map((section, i) => (
-        <Reveal key={section.key} className="mt-12">
+        <LazySection key={section.key} className="mt-12" eager={i === 0}>
           <SectionHeader
             title={titleFor(section, ANIME_SECTION_TITLES, 'Anime')}
             subtitle={i === 0 && anime.data.day ? `Update hari ${anime.data.day.toLowerCase()}` : undefined}
@@ -152,9 +152,9 @@ export default function Home() {
             to="/anime"
           />
           <Carousel label={section.key}>
-            {section.items.slice(0, 18).map((a) => <AnimeCard key={a.id} anime={a} />)}
+            {section.items.slice(0, 12).map((a) => <AnimeCard key={a.id} anime={a} />)}
           </Carousel>
-        </Reveal>
+        </LazySection>
       ))}
 
       {comic.loading && (
@@ -170,16 +170,16 @@ export default function Home() {
         </div>
       )}
       {comic.data?.sections?.map((section, i) => (
-        <Reveal key={section.key} className="mt-12">
+        <LazySection key={section.key} className="mt-12">
           <SectionHeader
             title={titleFor(section, COMIC_SECTION_TITLES, 'Komik')}
             icon={i === 0 ? TrendingUp : Sparkles}
             to="/komik"
           />
           <Carousel label={section.key}>
-            {section.items.slice(0, 18).map((c) => <ComicCard key={c.id} comic={c} />)}
+            {section.items.slice(0, 12).map((c) => <ComicCard key={c.id} comic={c} />)}
           </Carousel>
-        </Reveal>
+        </LazySection>
       ))}
     </div>
   );

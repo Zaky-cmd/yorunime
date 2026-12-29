@@ -4,18 +4,20 @@ import { useCallback, useEffect, useRef, useState } from 'react';
  * Hook fetch sederhana: loading / error / data + retry.
  * fn harus stabil (pakai useCallback di pemanggil) atau berubah lewat deps.
  */
-export function useApi(fn, deps = []) {
-  const [state, setState] = useState({ data: null, loading: true, error: null });
+export function useApi(fn, deps = [], { initial = null } = {}) {
+  const [state, setState] = useState(() => ({ data: initial, loading: !initial, error: null }));
   const [nonce, setNonce] = useState(0);
   const fnRef = useRef(fn);
   fnRef.current = fn;
 
   useEffect(() => {
     let alive = true;
-    setState((s) => ({ ...s, loading: true, error: null }));
+    setState({ data: initial, loading: !initial, error: null });
     fnRef.current()
       .then((data) => { if (alive) setState({ data, loading: false, error: null }); })
-      .catch((error) => { if (alive) setState({ data: null, loading: false, error }); });
+      .catch((error) => {
+        if (alive) setState((s) => ({ data: s.data, loading: false, error: s.data ? null : error }));
+      });
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [...deps, nonce]);

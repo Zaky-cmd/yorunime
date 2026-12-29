@@ -1,5 +1,4 @@
 import { CloudOff, RotateCcw, SearchX } from 'lucide-react';
-import { motion } from 'framer-motion';
 
 export function PosterSkeleton({ count = 6 }) {
   return (
@@ -35,9 +34,8 @@ export function HeroSkeleton() {
 
 export function EmptyState({ title = 'Belum nemu yang cocok?', message = 'Yah, kontennya belum tersedia.', action }) {
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }}
-      className="flex flex-col items-center gap-3 rounded-3xl border border-dashed border-white/10 bg-white/[0.02] px-6 py-14 text-center"
+    <div
+      className="anim-fade-up flex flex-col items-center gap-3 rounded-3xl border border-dashed border-white/10 bg-white/[0.02] px-6 py-14 text-center"
     >
       <span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-violet2/15 text-electric">
         <SearchX className="h-7 w-7" />
@@ -45,15 +43,14 @@ export function EmptyState({ title = 'Belum nemu yang cocok?', message = 'Yah, k
       <h3 className="text-lg font-bold">{title}</h3>
       <p className="max-w-sm text-sm text-zinc-400">{message}</p>
       {action}
-    </motion.div>
+    </div>
   );
 }
 
 export function ErrorState({ onRetry, message = 'Koneksinya lagi ngadat. Coba lagi, siapa tahu udah muncul.' }) {
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }}
-      className="flex flex-col items-center gap-3 rounded-3xl border border-white/10 bg-white/[0.02] px-6 py-14 text-center"
+    <div
+      className="anim-fade-up flex flex-col items-center gap-3 rounded-3xl border border-white/10 bg-white/[0.02] px-6 py-14 text-center"
     >
       <span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-red-500/10 text-red-300">
         <CloudOff className="h-7 w-7" />
@@ -68,6 +65,6 @@ export function ErrorState({ onRetry, message = 'Koneksinya lagi ngadat. Coba la
           <RotateCcw className="h-4 w-4" /> Coba lagi
         </button>
       )}
-    </motion.div>
+    </div>
   );
 }

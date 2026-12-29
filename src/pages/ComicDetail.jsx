@@ -1,11 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
-import { motion } from 'framer-motion';
 import {
   ArrowDownWideNarrow, ArrowUpNarrowWide, Bookmark, BookmarkCheck, BookOpen,
   ChevronLeft, Eye, PenLine, Search, Star,
 } from 'lucide-react';
-import { api } from '../services/api';
+import { api, cacheKey, peekCache } from '../services/api';
 import { useApi } from '../hooks/useApi';
 import { useLibrary } from '../context/LibraryContext';
 import { PosterImage } from '../components/Cards';
@@ -23,8 +22,10 @@ export default function ComicDetail() {
   const [chapterQuery, setChapterQuery] = useState('');
   const [visible, setVisible] = useState(80);
 
-  const detail = useApi(() => api.comicDetail(id).catch(() => ({ comic: null, chapters: [] })), [id]);
-  const chaptersReq = useApi(() => api.comicChapters(id), [id]);
+  const detail = useApi(() => api.comicDetail(id).catch(() => ({ comic: null, chapters: [] })), [id],
+    { initial: peekCache(cacheKey('comicDetail', id)) });
+  const chaptersReq = useApi(() => api.comicChapters(id), [id],
+    { initial: peekCache(cacheKey('comicChapters', id)) });
 
   const comic = detail.data?.comic || fallback;
   const chapters = useMemo(() => {
@@ -77,12 +78,10 @@ export default function ComicDetail() {
           className="absolute inset-0 h-full w-full object-cover" />
         <div className="absolute inset-0 bg-gradient-to-t from-ink via-ink/70 to-ink/25" />
         <div className="relative flex flex-col gap-5 p-5 pt-28 sm:p-8 sm:pt-36 md:flex-row md:items-end">
-          <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5 }}
-            className="w-36 shrink-0 overflow-hidden rounded-2xl border border-white/15 shadow-card sm:w-44">
+          <div className="anim-fade-up w-36 shrink-0 overflow-hidden rounded-2xl border border-white/15 shadow-card sm:w-44">
             <PosterImage src={[comic.poster, comic.cover]} alt={comic.title} className="aspect-[2/3] w-full object-cover" width={400} />
-          </motion.div>
-          <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5, delay: 0.08 }}
-            className="min-w-0">
+          </div>
+          <div className="anim-fade-up min-w-0">
             <h1 className="text-3xl font-extrabold leading-tight tracking-tight sm:text-4xl">{comic.title}</h1>
             {comic.altTitle && comic.altTitle !== comic.title && (
               <p className="mt-1 text-sm text-zinc-400">{comic.altTitle}</p>
@@ -132,7 +131,7 @@ export default function ComicDetail() {
                 {saved ? 'Di Koleksi Gue' : 'Tambahin ke favorit'}
               </button>
             </div>
-          </motion.div>
+          </div>
         </div>
       </section>
 

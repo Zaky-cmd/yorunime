@@ -34,30 +34,85 @@ function setRoute(route) {
   }
 }
 
-const cache = new Map(); // url -> { at, ttl, data }
-const inflight = new Map(); // url -> Promise
+/* ---------- Cache stale-while-revalidate (memori + persisten) ----------
+ * Kunjungan ulang render seketika dari cache persisten (hasil normalisasi,
+ * bukan JSON mentah raksasa), lalu refresh di belakang layar bila basi.
+ * Stream video tidak pernah disajikan basi (URL kedaluwarsa + kunci IP).
+ */
+const PERSIST_KEY = 'yorunime-api-cache-v1';
+const MAX_PERSIST_BYTES = 1_400_000;
+const MAX_ENTRY_BYTES = 350_000;
+const memCache = new Map(); // key -> { at, data }
+const inflight = new Map(); // key -> Promise
+const fetchInflight = new Map(); // url -> Promise
 const DEFAULT_TTL = 5 * 60 * 1000;
+const MAX_STALE = 6 * 60 * 60 * 1000;
 
-async function fetchJson(url, timeoutMs) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+function loadPersist() {
   try {
-    const res = await fetch(url, { method: 'GET', signal: controller.signal });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const json = await res.json();
-    if (!json || typeof json !== 'object') throw new Error('Respons tidak valid');
-    return json;
-  } finally {
-    clearTimeout(timer);
+    const raw = localStorage.getItem(PERSIST_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+let persistCache = loadPersist();
+
+function savePersist() {
+  try {
+    let entries = Object.entries(persistCache).sort((a, b) => a[1].at - b[1].at);
+    let serialized = JSON.stringify(Object.fromEntries(entries));
+    while (serialized.length > MAX_PERSIST_BYTES && entries.length > 1) {
+      entries = entries.slice(Math.ceil(entries.length / 4));
+      serialized = JSON.stringify(Object.fromEntries(entries));
+    }
+    persistCache = Object.fromEntries(entries);
+    localStorage.setItem(PERSIST_KEY, serialized);
+  } catch {
+    try { localStorage.removeItem(PERSIST_KEY); } catch { /* abaikan */ }
+    persistCache = {};
   }
 }
 
-async function request(path, { ttl = DEFAULT_TTL, timeout = 20000 } = {}) {
-  const url = `${API_BASE_URL}${path}`;
-  const hit = cache.get(url);
-  if (hit && Date.now() - hit.at < hit.ttl) return hit.data;
-  if (inflight.has(url)) return inflight.get(url);
+export function peekCache(key) {
+  return memCache.get(key)?.data ?? persistCache[key]?.data ?? null;
+}
 
+function refresh(key, producer, persist) {
+  if (inflight.has(key)) return inflight.get(key);
+  const promise = (async () => {
+    const data = await producer();
+    const entry = { at: Date.now(), data };
+    memCache.set(key, entry);
+    if (persist) {
+      try {
+        if (JSON.stringify(entry).length <= MAX_ENTRY_BYTES) {
+          persistCache[key] = entry;
+          savePersist();
+        }
+      } catch { /* data tidak bisa diserialisasi: lewati */ }
+    }
+    return data;
+  })();
+  inflight.set(key, promise);
+  promise.catch(() => {}).finally(() => inflight.delete(key));
+  return promise;
+}
+
+function swr(key, ttl, producer, { persist = true, maxStale = MAX_STALE } = {}) {
+  const hit = memCache.get(key) || (persistCache[key] ? { at: persistCache[key].at, data: persistCache[key].data } : null);
+  if (hit && Date.now() - hit.at < maxStale) {
+    memCache.set(key, hit);
+    if (Date.now() - hit.at >= ttl) refresh(key, producer, persist);
+    return Promise.resolve(hit.data);
+  }
+  return refresh(key, producer, persist);
+}
+
+async function request(path, { timeout = 12000 } = {}) {
+  const url = `${API_BASE_URL}${path}`;
+  if (fetchInflight.has(url)) return fetchInflight.get(url);
   const promise = (async () => {
     const routes = activeRoute === 'direct'
       ? ['direct', ...PROXIES.keys()]
@@ -66,26 +121,20 @@ async function request(path, { ttl = DEFAULT_TTL, timeout = 20000 } = {}) {
     for (const route of routes) {
       try {
         const target = route === 'direct' ? url : PROXIES[route].wrap(url);
-        const json = await fetchJson(target, timeout);
+        const json = await fetchJson(target, route === 'direct' ? timeout : Math.min(timeout, 8000));
         if (json.success === false) throw new Error(json.message || 'Konten belum tersedia');
         setRoute(route);
-        cache.set(url, { at: Date.now(), ttl, data: json });
         return json;
       } catch (err) {
         lastError = err;
-        // 4xx dari API langsung = endpoint/parameter salah, proxy tidak akan membantu.
         if (route === 'direct' && /^HTTP 4/.test(err.message)) break;
       }
     }
     throw lastError || new Error('Koneksi bermasalah');
   })();
-
-  inflight.set(url, promise);
-  try {
-    return await promise;
-  } finally {
-    inflight.delete(url);
-  }
+  fetchInflight.set(url, promise);
+  promise.catch(() => {}).finally(() => fetchInflight.delete(url));
+  return promise;
 }
 
 const qs = (params) => {
@@ -106,7 +155,7 @@ const names = (v) => {
   return [];
 };
 
-export function normalizeAnime(raw) {
+export function normalizeAnime(raw, { full = false } = {}) {
   if (!raw || raw.id === undefined) return null;
   return {
     kind: 'anime',
@@ -123,7 +172,7 @@ export function normalizeAnime(raw) {
     studio: typeof raw.studio === 'string' ? raw.studio : raw.studio?.name || null,
     views: raw.views ?? raw.views_raw ?? null,
     favorites: raw.favorites ?? raw.favorites_raw ?? null,
-    synopsis: cleanText(raw.synopsis || ''),
+    synopsis: full ? cleanText(raw.synopsis || '') : cleanText(raw.synopsis || '').slice(0, 320),
     latestEpisode: raw.latest_episode || null,
     airedStart: raw.aired_start || null,
     airedEnd: raw.aired_end || null,
@@ -146,7 +195,7 @@ export function normalizeEpisode(raw) {
   };
 }
 
-export function normalizeComic(raw) {
+export function normalizeComic(raw, { full = false } = {}) {
   if (!raw || raw.id === undefined) return null;
   const latest = Array.isArray(raw.latest_chapter) ? raw.latest_chapter[0] : raw.latest_chapter;
   const first = Array.isArray(raw.first_chapter) ? raw.first_chapter[0] : raw.first_chapter;
@@ -163,7 +212,7 @@ export function normalizeComic(raw) {
     views: raw.total_views ?? null,
     poster: raw.thumbnail || raw.cover || raw.image || null,
     cover: raw.cover || raw.thumbnail || raw.image || null,
-    synopsis: cleanText(raw.synopsis || (Array.isArray(raw.summary) ? raw.summary.join(' ') : raw.summary) || ''),
+    synopsis: (full ? cleanText(raw.synopsis || (Array.isArray(raw.summary) ? raw.summary.join(' ') : raw.summary) || '') : cleanText(raw.synopsis || (Array.isArray(raw.summary) ? raw.summary.join(' ') : raw.summary) || '').slice(0, 320)),
     genres: names(raw.genre?.length ? raw.genre : raw.genreutama),
     status: names(raw.statusmanga || raw.status)[0] || null,
     type: names(raw.tipe || raw.type)[0] || null,
@@ -206,10 +255,10 @@ function extractSections(data, normalize) {
   const sections = [];
   for (const [key, value] of Object.entries(data)) {
     if (Array.isArray(value)) {
-      const items = value.map(normalize).filter(Boolean);
+      const items = value.slice(0, 24).map(normalize).filter(Boolean);
       if (items.length) sections.push({ key, title: null, items });
     } else if (value && typeof value === 'object' && Array.isArray(value.data)) {
-      const items = value.data.map(normalize).filter(Boolean);
+      const items = value.data.slice(0, 24).map(normalize).filter(Boolean);
       if (items.length) sections.push({ key, title: value.title || null, items });
     }
   }
@@ -218,7 +267,7 @@ function extractSections(data, normalize) {
 
 /* ---------------- Endpoint Anime ---------------- */
 
-export const api = {
+const producers = {
   async animeHome() {
     const json = await request('/api/anime/home');
     const data = json.data || {};
@@ -302,7 +351,7 @@ export const api = {
   async animeDetail(id) {
     const json = await request(`/api/anime/detail/${encodeURIComponent(id)}`);
     const raw = json.data || {};
-    const anime = normalizeAnime(raw);
+    const anime = normalizeAnime(raw, { full: true });
     const episodes = (Array.isArray(raw.episodes) ? raw.episodes : [])
       .map(normalizeEpisode).filter(Boolean)
       .sort((a, b) => (parseFloat(a.index) || 0) - (parseFloat(b.index) || 0));
@@ -383,7 +432,7 @@ export const api = {
     // Endpoint ini bisa lambat; beri waktu lebih panjang.
     const json = await request(`/api/komik/detail/${encodeURIComponent(id)}`, { timeout: 45000 });
     const raw = json.data?.series || json.data?.detail || json.data || {};
-    const comic = normalizeComic(Array.isArray(raw) ? raw[0] : raw);
+    const comic = normalizeComic(Array.isArray(raw) ? raw[0] : raw, { full: true });
     const chaptersRaw = raw.chapters || raw.chapter_list || json.data?.chapters || [];
     const chapters = (Array.isArray(chaptersRaw) ? chaptersRaw : []).map(normalizeChapter).filter(Boolean);
     return { comic, chapters };
@@ -403,6 +452,53 @@ export const api = {
     return { images: extractImages(json.data), raw: json.data };
   },
 };
+
+/* ---------- Pembungkus cache per endpoint ---------- */
+const CACHE_RULES = {
+  animeHome: { ttl: DEFAULT_TTL },
+  comicHome: { ttl: DEFAULT_TTL },
+  animeSection: { ttl: DEFAULT_TTL },
+  animeSchedule: { ttl: 30 * 60 * 1000 },
+  animeExplore: { ttl: 30 * 60 * 1000 },
+  animeGenres: { ttl: MAX_STALE },
+  animeStudios: { ttl: MAX_STALE },
+  animeYears: { ttl: MAX_STALE },
+  animeTypes: { ttl: MAX_STALE },
+  animeSearch: { ttl: 2 * 60 * 1000, persist: false },
+  animeByGenre: { ttl: 2 * 60 * 1000, persist: false },
+  animeByStudio: { ttl: 2 * 60 * 1000, persist: false },
+  animeByYear: { ttl: 2 * 60 * 1000, persist: false },
+  animeByType: { ttl: 2 * 60 * 1000, persist: false },
+  animeDetail: { ttl: 10 * 60 * 1000 },
+  animeEpisodes: { ttl: 10 * 60 * 1000 },
+  animeStream: { ttl: 60 * 1000, persist: false, maxStale: 60 * 1000 },
+  comicList: { ttl: DEFAULT_TTL },
+  comicLatest: { ttl: DEFAULT_TTL },
+  comicHot: { ttl: DEFAULT_TTL },
+  comicPopular: { ttl: DEFAULT_TTL },
+  comicRecommended: { ttl: DEFAULT_TTL },
+  comicSearch: { ttl: 2 * 60 * 1000, persist: false },
+  comicDetail: { ttl: 30 * 60 * 1000 },
+  comicChapters: { ttl: 10 * 60 * 1000 },
+  comicRead: { ttl: 5 * 60 * 1000, persist: false, maxStale: 5 * 60 * 1000 },
+};
+
+export const cacheKey = (method, ...args) => `${method}:${JSON.stringify(args)}`;
+
+export const api = Object.fromEntries(
+  Object.entries(producers).map(([name, fn]) => [
+    name,
+    (...args) => {
+      const rule = CACHE_RULES[name] || { ttl: DEFAULT_TTL };
+      return swr(cacheKey(name, ...args), rule.ttl, () => fn(...args), rule);
+    },
+  ]),
+);
+
+/* Prefetch: panaskan cache sebelum pengguna benar-benar membuka halaman. */
+api.prefetchAnimeDetail = (id) => { api.animeDetail(id).catch(() => {}); };
+api.prefetchStream = (episodeId) => { if (episodeId) api.animeStream(episodeId).catch(() => {}); };
+api.prefetchComic = (id) => { api.comicDetail(id).catch(() => {}); api.comicChapters(id).catch(() => {}); };
 
 /** Bentuk gambar reader bisa beragam — terima semuanya secara defensif. */
 function extractImages(data) {

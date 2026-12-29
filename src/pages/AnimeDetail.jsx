@@ -1,11 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
-import { motion } from 'framer-motion';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowDownWideNarrow, ArrowUpNarrowWide, Bookmark, BookmarkCheck, Building2,
   CalendarDays, ChevronLeft, Eye, Heart, Play, Search,
 } from 'lucide-react';
-import { api } from '../services/api';
+import { api, cacheKey, peekCache } from '../services/api';
 import { useApi } from '../hooks/useApi';
 import { useLibrary } from '../context/LibraryContext';
 import { PosterImage } from '../components/Cards';
@@ -16,17 +15,27 @@ import { compact, statusLabel } from '../utils/format';
 export default function AnimeDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const location = useLocation();
+  const fallbackAnime = location.state?.anime?.id === String(id) ? location.state.anime : null;
   const { isBookmarked, toggleBookmark, recordView, watchHistory } = useLibrary();
   const [desc, setDesc] = useState(true);
   const [epQuery, setEpQuery] = useState('');
   const [visible, setVisible] = useState(60);
 
-  const detail = useApi(() => api.animeDetail(id), [id]);
-  const anime = detail.data?.anime;
+  const detail = useApi(() => api.animeDetail(id), [id], { initial: peekCache(cacheKey('animeDetail', id)) });
+  const anime = detail.data?.anime || fallbackAnime;
   const episodes = useMemo(() => detail.data?.episodes || [], [detail.data]);
 
   useEffect(() => { if (anime) recordView(anime); }, [anime, recordView]);
   useEffect(() => { setVisible(60); setEpQuery(''); }, [id]);
+  useEffect(() => {
+    const target = lastWatched?.episodeId || episodes[0]?.id;
+    if (!target) return undefined;
+    const idle = window.requestIdleCallback || ((fn) => setTimeout(fn, 800));
+    const handle = idle(() => { api.prefetchStream(target); import('./Watch').catch(() => {}); });
+    return () => { if (window.cancelIdleCallback) window.cancelIdleCallback(handle); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [episodes.length, lastWatched?.episodeId]);
 
   const lastWatched = watchHistory.find((h) => h.animeId === String(id));
   const shownEpisodes = useMemo(() => {
@@ -38,7 +47,7 @@ export default function AnimeDetail() {
     return list;
   }, [episodes, desc, epQuery]);
 
-  if (detail.loading) {
+  if (detail.loading && !anime) {
     return (
       <div>
         <div className="skeleton h-[46vh] min-h-[320px] rounded-3xl" />
@@ -48,7 +57,7 @@ export default function AnimeDetail() {
       </div>
     );
   }
-  if (detail.error || !anime) return <ErrorState onRetry={detail.retry} message="Detail anime-nya belum bisa dimuat. Coba lagi ya." />;
+  if (!anime) return <ErrorState onRetry={detail.retry} message="Detail anime-nya belum bisa dimuat. Coba lagi ya." />;
 
   const saved = isBookmarked('anime', anime.id);
   const firstEpisode = episodes[0];
@@ -65,12 +74,10 @@ export default function AnimeDetail() {
           className="absolute inset-0 h-full w-full object-cover" />
         <div className="absolute inset-0 bg-gradient-to-t from-ink via-ink/70 to-ink/25" />
         <div className="relative flex flex-col gap-5 p-5 pt-28 sm:p-8 sm:pt-36 md:flex-row md:items-end">
-          <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5 }}
-            className="w-36 shrink-0 overflow-hidden rounded-2xl border border-white/15 shadow-card sm:w-44">
+          <div className="anim-fade-up w-36 shrink-0 overflow-hidden rounded-2xl border border-white/15 shadow-card sm:w-44">
             <PosterImage src={[anime.poster, anime.cover]} alt={anime.title} className="aspect-[2/3] w-full object-cover" width={400} />
-          </motion.div>
-          <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5, delay: 0.08 }}
-            className="min-w-0">
+          </div>
+          <div className="anim-fade-up min-w-0">
             <h1 className="text-3xl font-extrabold leading-tight tracking-tight sm:text-4xl">{anime.title}</h1>
             {anime.altTitle && anime.altTitle !== anime.title && (
               <p className="mt-1 text-sm text-zinc-400">{anime.altTitle}</p>
@@ -96,11 +103,13 @@ export default function AnimeDetail() {
             <div className="mt-5 flex flex-wrap gap-3">
               {lastWatched ? (
                 <Link to={`/nonton/${anime.id}/${lastWatched.episodeId}`}
+                  onPointerDown={() => api.prefetchStream(lastWatched.episodeId)}
                   className="inline-flex items-center gap-2 rounded-full bg-violet2 px-6 py-3 text-sm font-bold text-white shadow-glow transition hover:bg-violet-500 active:scale-95">
                   <Play className="h-5 w-5 fill-current" /> Lanjut {lastWatched.episodeTitle}
                 </Link>
               ) : firstEpisode ? (
                 <Link to={`/nonton/${anime.id}/${firstEpisode.id}`}
+                  onPointerDown={() => api.prefetchStream(firstEpisode.id)}
                   className="inline-flex items-center gap-2 rounded-full bg-violet2 px-6 py-3 text-sm font-bold text-white shadow-glow transition hover:bg-violet-500 active:scale-95">
                   <Play className="h-5 w-5 fill-current" /> Gas Nonton!
                 </Link>
@@ -111,7 +120,7 @@ export default function AnimeDetail() {
                 {saved ? 'Di Koleksi Gue' : 'Tambahin ke favorit'}
               </button>
             </div>
-          </motion.div>
+          </div>
         </div>
       </section>
 
@@ -131,7 +140,7 @@ export default function AnimeDetail() {
       <section className="mt-10">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="text-lg font-extrabold">
-            Daftar Episode <span className="ml-1 text-sm font-semibold text-zinc-500">({detail.data.episodeTotal} episode)</span>
+            Daftar Episode <span className="ml-1 text-sm font-semibold text-zinc-500">({detail.data?.episodeTotal ?? episodes.length} episode)</span>
           </h2>
           <div className="flex items-center gap-2">
             <label className="relative">
@@ -160,6 +169,7 @@ export default function AnimeDetail() {
                 const watched = watchHistory.some((h) => h.animeId === anime.id && h.episodeId === ep.id);
                 return (
                   <Link key={ep.id} to={`/nonton/${anime.id}/${ep.id}`}
+                    onPointerDown={() => { api.prefetchStream(ep.id); import('./Watch').catch(() => {}); }}
                     className={`group flex items-center gap-3.5 rounded-2xl border p-3 transition active:scale-[0.99] ${
                       watched ? 'border-violet2/35 bg-violet2/[0.08]' : 'border-white/[0.06] bg-white/[0.02] hover:border-violet2/40 hover:bg-violet2/[0.06]'
                     }`}>
