@@ -29,7 +29,7 @@ import { useEffect, useRef, useState } from 'react';
  */
 
 const STREAM_HOST = 'anime.haidarxd.my.id';
-const ROUTE_KEY = 'yorunime-image-route-v5';
+const ROUTE_KEY = 'yorunime-image-route-v6';
 const MAX_CONCURRENT = 6;
 const ATTEMPT_TIMEOUT_MS = 10000;
 const RETRY_DELAY_MS = 1500;
@@ -58,11 +58,18 @@ function imageRoutes(src, width = 360, quality = 78) {
   // Same-origin /stream-proxy mengubah referer jadi domain sendiri;
   // gambar tidak terkunci IP seperti video, jadi jalur ini cadangan
   // kedua bila weserv rate-limit/tumbang, sebelum direct no-referrer.
-  const sameOrigin = `/stream-proxy${url.pathname.replace(/^\/stream/, '')}${url.search}`;
+  // Cadangan kedua: function same-origin api/image (header Origin/Referer
+  // host API, cache CDN lama). Rewrite /stream-proxy lama diganti ini
+  // karena referer domain sendiri tetap ditolak upstream.
+  // Timeout weserv pendek (3,5 dtk): kegagalan/lambatnya tidak boleh
+  // memakan jendela 10 detik sebelum cadangan sempat jalan — itu akar
+  // poster 4/6 dalam 10 detik.
+  const token = url.pathname.replace(/^\/stream\//, '');
+  const sameOrigin = `/api/image?t=${encodeURIComponent(token)}`;
   return [
-    { src: weserv, referrerPolicy: 'no-referrer' },
-    { src: sameOrigin, referrerPolicy: 'no-referrer' },
-    { src, referrerPolicy: 'no-referrer' },
+    { src: weserv, referrerPolicy: 'no-referrer', timeout: 3500 },
+    { src: sameOrigin, referrerPolicy: 'no-referrer', timeout: 6000 },
+    { src, referrerPolicy: 'no-referrer', timeout: 4000 },
   ];
 }
 
@@ -132,7 +139,7 @@ function tryLoad(route) {
       img.onerror = null;
       resolve(ok);
     };
-    const timer = setTimeout(() => finish(false), ATTEMPT_TIMEOUT_MS);
+    const timer = setTimeout(() => finish(false), route.timeout || ATTEMPT_TIMEOUT_MS);
     img.onload = () => finish(img.naturalWidth > 0);
     img.onerror = () => finish(false);
     if (route.referrerPolicy) img.referrerPolicy = route.referrerPolicy;

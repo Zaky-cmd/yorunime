@@ -7,7 +7,7 @@
  * Stream video (/stream-proxy/, /stream/, endpoint stream) tidak pernah
  * di-cache — token terkunci IP dan kedaluwarsa.
  */
-const VERSION = 'v6';
+const VERSION = 'v7';
 const IMG_CACHE = `yorunime-img-${VERSION}`;
 const ASSET_CACHE = `yorunime-assets-${VERSION}`;
 const API_CACHE = `yorunime-api-${VERSION}`;
@@ -87,6 +87,10 @@ self.addEventListener('fetch', (event) => {
   if (url.origin === self.location.origin) {
     // Video lewat proxy same-origin/function: jangan pernah di-cache.
     if (url.pathname.startsWith('/stream-proxy/') || url.pathname === '/api/play') return;
+    if (url.pathname === '/api/image') {
+      event.respondWith(cacheFirst(request, IMG_CACHE, MAX_IMG_ENTRIES, true).catch(() => fetch(request)));
+      return;
+    }
     if (url.pathname.startsWith('/api-proxy/')) {
       if (url.pathname.startsWith('/api-proxy/anime/stream/')) return;
       event.respondWith(staleWhileRevalidate(request, API_CACHE));
