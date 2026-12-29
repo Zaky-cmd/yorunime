@@ -1,14 +1,16 @@
-import { API_BASE_URL } from '../config';
+import { API_BASE_URL, API_HOST, API_PROXY_BASE, STREAM_PROXY_BASE, USE_SAME_ORIGIN_PROXY } from '../config';
 import { cleanText } from '../utils/format';
 
 /**
  * API service terpusat — satu-satunya sumber data: HaidarPlay
  * (https://anime.haidarxd.my.id), tanpa API key, batas 100 request/menit.
  *
- * Jalur utama: fetch langsung (GET sederhana, tanpa header khusus supaya
- * tidak memicu preflight CORS). Kalau jalur langsung gagal karena
- * jaringan/CORS, otomatis dicoba lewat proxy CORS publik untuk GET JSON
- * publik yang sama, dan jalur yang berhasil diingat selama sesi.
+ * Jalur utama: proxy same-origin (/api-proxy, rewrite Vercel / proxy Vite
+ * saat dev) — wajib untuk stream karena token video terkunci IP peminta
+ * JSON stream, jadi JSON dan video (/stream-proxy) harus lewat jalur yang
+ * sama. Kalau same-origin gagal, katalog jatuh ke fetch langsung lalu
+ * proxy CORS publik; endpoint stream hanya same-origin lalu langsung
+ * (proxy CORS publik dilarang: token akan terikat IP proxy).
  */
 
 const PROXIES = [
@@ -17,10 +19,11 @@ const PROXIES = [
   { name: 'Proxy (corsproxy.io)', wrap: (u) => `https://corsproxy.io/?url=${encodeURIComponent(u)}` },
 ];
 
-let activeRoute = 'direct'; // 'direct' | index proxy
+let activeRoute = USE_SAME_ORIGIN_PROXY ? 'same' : 'direct'; // 'same' | 'direct' | index proxy
 const routeListeners = new Set();
 
 export function getActiveRouteLabel() {
+  if (activeRoute === 'same') return 'Proxy same-origin';
   return activeRoute === 'direct' ? 'Langsung' : PROXIES[activeRoute]?.name || 'Langsung';
 }
 export function onRouteChange(fn) {
@@ -110,39 +113,81 @@ function swr(key, ttl, producer, { persist = true, maxStale = MAX_STALE } = {}) 
   return refresh(key, producer, persist);
 }
 
-async function request(path, { timeout = 12000, directOnly = false } = {}) {
+async function fetchJson(target, timeout) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeout);
+  try {
+    const res = await fetch(target, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      signal: controller.signal,
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return await res.json();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** URL same-origin untuk path API (/api/anime/home -> /api-proxy/anime/home). */
+const sameOriginUrl = (path) => `${API_PROXY_BASE}${path.replace(/^\/api(?=\/)/, '')}`;
+
+/**
+ * Ambil JSON + jalur yang berhasil. Jalur menentukan cara URL stream
+ * ditulis ulang: token terkunci IP peminta JSON, jadi video harus dimuat
+ * lewat jalur yang sama dengan JSON-nya.
+ */
+async function requestWithRoute(path, { timeout = 12000, streamEndpoint = false } = {}) {
   const url = `${API_BASE_URL}${path}`;
-  if (fetchInflight.has(url)) return fetchInflight.get(url);
+  const inflightKey = `${streamEndpoint ? 'stream:' : ''}${url}`;
+  if (fetchInflight.has(inflightKey)) return fetchInflight.get(inflightKey);
   const promise = (async () => {
-    // Token stream terkunci IP peminta API (stream_policy.lock_mode="ip"):
-    // kalau JSON diambil lewat proxy CORS, token terikat IP proxy dan video
-    // ditolak dari browser pengguna. Endpoint stream WAJIB direct.
-    const routes = directOnly
-      ? ['direct', 'direct']
-      : activeRoute === 'direct'
-        ? ['direct', 'direct', ...PROXIES.keys()]
-        : [activeRoute, 'direct', ...PROXIES.keys()].filter((v, i, a) => a.indexOf(v) === i);
+    const same = USE_SAME_ORIGIN_PROXY ? ['same'] : [];
+    const routes = streamEndpoint
+      // Stream: same-origin (token + video lewat Vercel), cadangan langsung
+      // (token + video dari IP browser pengguna). Proxy CORS publik
+      // dilarang — token akan terikat IP proxy dan video ditolak.
+      ? [...same, ...same, 'direct']
+      : [...same, 'direct', ...PROXIES.keys()];
     let lastError;
-    for (const route of routes) {
+    for (let i = 0; i < routes.length; i += 1) {
+      const route = routes[i];
       try {
-        const target = route === 'direct' ? url : PROXIES[route].wrap(url);
-        const json = await fetchJson(target, route === 'direct' ? timeout : Math.min(timeout, 8000));
+        const target = route === 'same' ? sameOriginUrl(path)
+          : route === 'direct' ? url
+            : PROXIES[route].wrap(url);
+        const json = await fetchJson(target, route === 'direct' || route === 'same' ? timeout : Math.min(timeout, 8000));
         if (json.success === false) throw new Error(json.message || 'Konten belum tersedia');
         setRoute(route);
-        return json;
+        return { json, route };
       } catch (err) {
         lastError = err;
-        if (route === 'direct' && /^HTTP 4/.test(err.message)) break;
-        // Retry otomatis sekali untuk kegagalan jaringan/5xx sesaat
-        // (detail pernah error sekali lalu berhasil setelah Coba lagi).
-        await new Promise((r) => setTimeout(r, 700));
+        if (route === 'direct' && /^HTTP 4/.test(err.message) && !streamEndpoint) break;
+        if (i < routes.length - 1) await new Promise((r) => setTimeout(r, 700));
       }
     }
     throw lastError || new Error('Koneksi bermasalah');
   })();
-  fetchInflight.set(url, promise);
-  promise.catch(() => {}).finally(() => fetchInflight.delete(url));
+  fetchInflight.set(inflightKey, promise);
+  promise.catch(() => {}).finally(() => fetchInflight.delete(inflightKey));
   return promise;
+}
+
+async function request(path, options) {
+  const { json } = await requestWithRoute(path, options);
+  return json;
+}
+
+/** Tulis ulang URL /stream/<token> host API ke /stream-proxy bila JSON lewat same-origin. */
+function proxifyStreamUrl(rawUrl, route) {
+  if (!rawUrl || route !== 'same') return rawUrl || null;
+  try {
+    const u = new URL(rawUrl);
+    if (u.host === API_HOST && u.pathname.startsWith('/stream/')) {
+      return `${STREAM_PROXY_BASE}${u.pathname.slice('/stream'.length)}${u.search}`;
+    }
+  } catch { /* URL tidak valid: kembalikan apa adanya */ }
+  return rawUrl;
 }
 
 const qs = (params) => {
@@ -374,7 +419,10 @@ const producers = {
 
   async animeStream(episodeId) {
     // URL stream punya masa berlaku + kunci IP, jadi jangan di-cache lama.
-    const json = await request(`/api/anime/stream/${encodeURIComponent(episodeId)}`, { directOnly: true });
+    const { json, route } = await requestWithRoute(
+      `/api/anime/stream/${encodeURIComponent(episodeId)}`,
+      { streamEndpoint: true },
+    );
     const data = json.data || {};
     const servers = (Array.isArray(data.servers) ? data.servers : []).map((s, i) => ({
       key: `${s.server_id ?? s.name ?? 'server'}-${s.quality ?? i}`,
@@ -382,9 +430,11 @@ const producers = {
       name: s.name || 'Server',
       quality: s.quality || null,
       type: (s.type || 'direct').toLowerCase(),
-      url: s.stream_url || s.url || s.embed_url || s.iframe || null,
-      rawUrl: s.raw_url || null,
-      downloadUrl: s.download_url || null,
+      // Video lewat jalur yang sama dengan JSON stream (kunci IP token):
+      // same-origin -> /stream-proxy/<token>; langsung -> URL API apa adanya.
+      url: proxifyStreamUrl(s.stream_url || s.url || s.embed_url || s.iframe || null, route),
+      rawUrl: proxifyStreamUrl(s.raw_url || null, route),
+      downloadUrl: proxifyStreamUrl(s.download_url || null, route),
       expiresAt: s.expires_at || null,
     })).filter((s) => s.url);
     return {

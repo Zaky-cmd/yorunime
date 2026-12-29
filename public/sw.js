@@ -1,11 +1,13 @@
 /* YORUNIME service worker — kunjungan ulang terasa instan.
  * - Gambar weserv: cache-first (poster yang pernah tampil langsung muncul).
  * - Aset ber-hash Vite + font: cache-first.
- * - API JSON HaidarPlay: stale-while-revalidate (katalog instan, refresh di belakang).
+ * - API JSON (same-origin /api-proxy maupun host API langsung):
+ *   stale-while-revalidate (katalog instan, refresh di belakang).
  * - Navigasi: network-first, fallback shell cache saat offline.
- * Stream video (/stream/, /api/anime/stream/) tidak pernah di-cache.
+ * Stream video (/stream-proxy/, /stream/, endpoint stream) tidak pernah
+ * di-cache — token terkunci IP dan kedaluwarsa.
  */
-const VERSION = 'v1';
+const VERSION = 'v2';
 const IMG_CACHE = `yorunime-img-${VERSION}`;
 const ASSET_CACHE = `yorunime-assets-${VERSION}`;
 const API_CACHE = `yorunime-api-${VERSION}`;
@@ -76,6 +78,13 @@ self.addEventListener('fetch', (event) => {
     return;
   }
   if (url.origin === self.location.origin) {
+    // Video lewat proxy same-origin: jangan pernah di-cache (Range + token).
+    if (url.pathname.startsWith('/stream-proxy/')) return;
+    if (url.pathname.startsWith('/api-proxy/')) {
+      if (url.pathname.startsWith('/api-proxy/anime/stream/')) return;
+      event.respondWith(staleWhileRevalidate(request, API_CACHE));
+      return;
+    }
     if (request.mode === 'navigate') {
       event.respondWith(
         fetch(request)

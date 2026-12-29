@@ -2,8 +2,10 @@
 
 Platform streaming anime + baca manga, manhwa, dan manhua dalam satu aplikasi.
 Dibangun dengan React + Vite + Tailwind CSS + Framer Motion + Lucide + React Router.
-Tanpa backend dan tanpa database — semua data langsung dari API publik, bookmark &
-riwayat tersimpan lokal di browser (localStorage).
+Tanpa backend dan tanpa database — semua data dari API publik HaidarPlay,
+bookmark & riwayat tersimpan lokal di browser (localStorage). Satu-satunya
+pengecualian: proxy same-origin berupa rewrite Vercel (lihat "Proxy
+Same-Origin" di bawah), tanpa server/database sendiri.
 
 ## Cara Menjalankan
 
@@ -63,14 +65,30 @@ Satu-satunya sumber data: **HaidarPlay** — `https://anime.haidarxd.my.id`
 - Semua request terpusat di `src/services/api.js` (fetch + cache + normalisasi).
 - URL stream video punya masa berlaku dan terkunci IP, jadi tidak di-cache lama.
 
-### Catatan CORS
+### Proxy Same-Origin (API + Stream)
 
-Request utama adalah GET sederhana langsung ke API (tanpa header khusus,
-supaya tidak memicu preflight). Kalau browser/jaringan memblokir jalur langsung
-(CORS), aplikasi otomatis mencoba proxy CORS publik (corsproxy.link, lalu
-AllOrigins, lalu corsproxy.io) **hanya untuk GET JSON publik dari API yang sama**,
-dan mengingat jalur yang berhasil selama sesi. Jalur aktif bisa dilihat di
-halaman **Profile → Info API & Koneksi**.
+Token video dari API terkunci ke IP yang meminta JSON stream
+(`stream_policy.lock_mode: "ip"`). Kalau JSON diambil lewat proxy CORS
+publik, token terikat IP proxy itu dan video ditolak dari browser pengguna;
+fetch langsung dari browser juga bisa gagal karena CORS/jaringan. Karena itu
+aplikasi memakai proxy same-origin berupa **rewrite Vercel** di
+`vercel.json` (bukan backend/database sendiri):
+
+- `/api-proxy/*` → `https://anime.haidarxd.my.id/api/*`
+- `/stream-proxy/*` → `https://anime.haidarxd.my.id/stream/*`
+
+JSON stream diambil lewat `/api-proxy`, lalu URL video ditulis ulang ke
+`/stream-proxy/<token>`, sehingga token terikat dan diputar lewat jalur
+Vercel yang sama. Saat `npm run dev`, proxy Vite di `vite.config.js`
+meniru rewrite ini. Katalog yang gagal lewat same-origin jatuh ke fetch
+langsung, lalu proxy CORS publik (corsproxy.link, AllOrigins, corsproxy.io)
+hanya untuk GET JSON publik; endpoint stream tidak pernah lewat proxy CORS
+publik. Jalur aktif bisa dilihat di **Profile → Info API & Koneksi**.
+
+Cara mematikan proxy: set `VITE_API_BASE_URL` (lihat `.env.example`) —
+aplikasi akan fetch langsung ke host tersebut dan stream mungkin gagal
+karena kunci IP di atas. Menghapus dua rewrite proxy di `vercel.json`
+juga mematikannya di sisi hosting.
 
 ## Fitur
 
