@@ -1,0 +1,428 @@
+import { API_BASE_URL } from '../config';
+import { cleanText } from '../utils/format';
+
+/**
+ * API service terpusat — satu-satunya sumber data: HaidarPlay
+ * (https://anime.haidarxd.my.id), tanpa API key, batas 100 request/menit.
+ *
+ * Jalur utama: fetch langsung (GET sederhana, tanpa header khusus supaya
+ * tidak memicu preflight CORS). Kalau jalur langsung gagal karena
+ * jaringan/CORS, otomatis dicoba lewat proxy CORS publik untuk GET JSON
+ * publik yang sama, dan jalur yang berhasil diingat selama sesi.
+ */
+
+const PROXIES = [
+  { name: 'Proxy (corsproxy.link)', wrap: (u) => `https://corsproxy.link/?url=${encodeURIComponent(u)}` },
+  { name: 'Proxy (AllOrigins)', wrap: (u) => `https://api.allorigins.win/raw?url=${encodeURIComponent(u)}` },
+  { name: 'Proxy (corsproxy.io)', wrap: (u) => `https://corsproxy.io/?url=${encodeURIComponent(u)}` },
+];
+
+let activeRoute = 'direct'; // 'direct' | index proxy
+const routeListeners = new Set();
+
+export function getActiveRouteLabel() {
+  return activeRoute === 'direct' ? 'Langsung' : PROXIES[activeRoute]?.name || 'Langsung';
+}
+export function onRouteChange(fn) {
+  routeListeners.add(fn);
+  return () => routeListeners.delete(fn);
+}
+function setRoute(route) {
+  if (activeRoute !== route) {
+    activeRoute = route;
+    routeListeners.forEach((fn) => fn(getActiveRouteLabel()));
+  }
+}
+
+const cache = new Map(); // url -> { at, ttl, data }
+const inflight = new Map(); // url -> Promise
+const DEFAULT_TTL = 5 * 60 * 1000;
+
+async function fetchJson(url, timeoutMs) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { method: 'GET', signal: controller.signal });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const json = await res.json();
+    if (!json || typeof json !== 'object') throw new Error('Respons tidak valid');
+    return json;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function request(path, { ttl = DEFAULT_TTL, timeout = 20000 } = {}) {
+  const url = `${API_BASE_URL}${path}`;
+  const hit = cache.get(url);
+  if (hit && Date.now() - hit.at < hit.ttl) return hit.data;
+  if (inflight.has(url)) return inflight.get(url);
+
+  const promise = (async () => {
+    const routes = activeRoute === 'direct'
+      ? ['direct', ...PROXIES.keys()]
+      : [activeRoute, 'direct', ...PROXIES.keys()].filter((v, i, a) => a.indexOf(v) === i);
+    let lastError;
+    for (const route of routes) {
+      try {
+        const target = route === 'direct' ? url : PROXIES[route].wrap(url);
+        const json = await fetchJson(target, timeout);
+        if (json.success === false) throw new Error(json.message || 'Konten belum tersedia');
+        setRoute(route);
+        cache.set(url, { at: Date.now(), ttl, data: json });
+        return json;
+      } catch (err) {
+        lastError = err;
+        // 4xx dari API langsung = endpoint/parameter salah, proxy tidak akan membantu.
+        if (route === 'direct' && /^HTTP 4/.test(err.message)) break;
+      }
+    }
+    throw lastError || new Error('Koneksi bermasalah');
+  })();
+
+  inflight.set(url, promise);
+  try {
+    return await promise;
+  } finally {
+    inflight.delete(url);
+  }
+}
+
+const qs = (params) => {
+  const sp = new URLSearchParams();
+  Object.entries(params).forEach(([k, v]) => {
+    if (v !== undefined && v !== null && v !== '') sp.set(k, String(v));
+  });
+  const s = sp.toString();
+  return s ? `?${s}` : '';
+};
+
+/* ---------------- Normalisasi ---------------- */
+
+const names = (v) => {
+  if (!v) return [];
+  if (typeof v === 'string') return v.split(',').map((s) => s.trim()).filter(Boolean);
+  if (Array.isArray(v)) return v.map((x) => (typeof x === 'string' ? x : x?.name)).filter(Boolean);
+  return [];
+};
+
+export function normalizeAnime(raw) {
+  if (!raw || raw.id === undefined) return null;
+  return {
+    kind: 'anime',
+    id: String(raw.id),
+    title: cleanText(raw.title) || 'Tanpa judul',
+    altTitle: cleanText(raw.synonyms || raw.title_alt || ''),
+    poster: raw.image_poster || raw.poster || raw.image || raw.thumbnail || null,
+    cover: raw.image_cover || raw.cover || raw.image_poster || raw.image || null,
+    type: raw.type || null,
+    year: raw.year || null,
+    day: raw.day || null,
+    status: raw.status || null,
+    genres: names(raw.genre),
+    studio: typeof raw.studio === 'string' ? raw.studio : raw.studio?.name || null,
+    views: raw.views ?? raw.views_raw ?? null,
+    favorites: raw.favorites ?? raw.favorites_raw ?? null,
+    synopsis: cleanText(raw.synopsis || ''),
+    latestEpisode: raw.latest_episode || null,
+    airedStart: raw.aired_start || null,
+    airedEnd: raw.aired_end || null,
+    scheduleTime: raw.time || null,
+    keyTime: raw.key_time || raw.key_time_update || null,
+  };
+}
+
+export function normalizeEpisode(raw) {
+  if (!raw || raw.id === undefined) return null;
+  return {
+    id: String(raw.id),
+    index: raw.index !== undefined ? String(raw.index) : null,
+    title: cleanText(raw.title) || (raw.index ? `Episode ${raw.index}` : 'Episode'),
+    views: raw.views ?? null,
+    date: raw.key_time || null,
+    isNew: String(raw.is_new) === '1',
+    image: raw.image || null,
+    animeId: raw.id_movie ? String(raw.id_movie) : null,
+  };
+}
+
+export function normalizeComic(raw) {
+  if (!raw || raw.id === undefined) return null;
+  const latest = Array.isArray(raw.latest_chapter) ? raw.latest_chapter[0] : raw.latest_chapter;
+  const first = Array.isArray(raw.first_chapter) ? raw.first_chapter[0] : raw.first_chapter;
+  return {
+    kind: 'comic',
+    id: String(raw.id),
+    title: cleanText(raw.title) || 'Tanpa judul',
+    altTitle: cleanText(raw.title_alt || ''),
+    score: raw.score && raw.score !== '-' ? String(raw.score) : null,
+    date: raw.date && raw.date !== '-' ? raw.date : null,
+    updateDate: raw.update_date || null,
+    author: cleanText(raw.author || ''),
+    artist: cleanText(raw.artist || ''),
+    views: raw.total_views ?? null,
+    poster: raw.thumbnail || raw.cover || raw.image || null,
+    cover: raw.cover || raw.thumbnail || raw.image || null,
+    synopsis: cleanText(raw.synopsis || (Array.isArray(raw.summary) ? raw.summary.join(' ') : raw.summary) || ''),
+    genres: names(raw.genre?.length ? raw.genre : raw.genreutama),
+    status: names(raw.statusmanga || raw.status)[0] || null,
+    type: names(raw.tipe || raw.type)[0] || null,
+    tags: names(raw.other),
+    latestChapter: latest
+      ? { id: String(latest.id), name: latest.name || `Chapter ${latest.number ?? ''}`.trim(), number: latest.number ?? null }
+      : null,
+    firstChapter: first
+      ? { id: String(first.id), name: first.name || `Chapter ${first.number ?? ''}`.trim(), number: first.number ?? null }
+      : null,
+  };
+}
+
+export function normalizeChapter(raw) {
+  if (!raw || raw.id === undefined) return null;
+  return {
+    id: String(raw.id),
+    slug: raw.slug || null,
+    name: cleanText(raw.name || raw.title) || (raw.number ? `Chapter ${raw.number}` : 'Chapter'),
+    number: raw.number !== undefined ? String(raw.number) : null,
+    date: raw.date || null,
+  };
+}
+
+/** Ambil daftar item dari berbagai bentuk respons API secara defensif. */
+function extractList(data) {
+  if (Array.isArray(data)) return data;
+  if (!data || typeof data !== 'object') return [];
+  for (const key of ['series', 'data', 'results', 'items', 'list', 'anime', 'komik', 'comics', 'chapters', 'episodes']) {
+    if (Array.isArray(data[key])) return data[key];
+  }
+  return [];
+}
+
+const mapList = (data, fn) => extractList(data).map(fn).filter(Boolean);
+
+/** Section berbentuk { key: {title, more, data:[]} } atau { key: [...] }. */
+function extractSections(data, normalize) {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return [];
+  const sections = [];
+  for (const [key, value] of Object.entries(data)) {
+    if (Array.isArray(value)) {
+      const items = value.map(normalize).filter(Boolean);
+      if (items.length) sections.push({ key, title: null, items });
+    } else if (value && typeof value === 'object' && Array.isArray(value.data)) {
+      const items = value.data.map(normalize).filter(Boolean);
+      if (items.length) sections.push({ key, title: value.title || null, items });
+    }
+  }
+  return sections;
+}
+
+/* ---------------- Endpoint Anime ---------------- */
+
+export const api = {
+  async animeHome() {
+    const json = await request('/api/anime/home');
+    const data = json.data || {};
+    return {
+      day: data.day || null,
+      banners: Array.isArray(data.banner) ? data.banner.filter((b) => b?.image) : [],
+      sections: extractSections(data, normalizeAnime).filter((s) => s.key !== 'banner'),
+    };
+  },
+
+  async animeSection(name) {
+    const json = await request(`/api/anime/section/${encodeURIComponent(name)}`);
+    return mapList(json.data, normalizeAnime);
+  },
+
+  async animeSchedule(day = 'SEMUA') {
+    const json = await request(`/api/anime/schedule${qs({ day })}`);
+    const data = json.data || {};
+    if (Array.isArray(data)) return [{ day, items: mapList(data, normalizeAnime) }];
+    return Object.entries(data)
+      .filter(([, v]) => Array.isArray(v))
+      .map(([d, v]) => ({ day: d, items: v.map(normalizeAnime).filter(Boolean) }));
+  },
+
+  async animeExplore() {
+    const json = await request('/api/anime/explore');
+    return json.data || {};
+  },
+
+  async animeGenres() {
+    const json = await request('/api/anime/genres', { ttl: 30 * 60 * 1000 });
+    return extractList(json.data).map((g) => ({
+      id: String(g.id), name: g.name, poster: g.poster || null, group: g.group || 'Genre',
+    })).filter((g) => g.name);
+  },
+
+  async animeStudios() {
+    const json = await request('/api/anime/studios', { ttl: 30 * 60 * 1000 });
+    return extractList(json.data).map((s) => ({ id: String(s.id), name: s.name })).filter((s) => s.name);
+  },
+
+  async animeYears() {
+    const json = await request('/api/anime/years', { ttl: 30 * 60 * 1000 });
+    return extractList(json.data).map((y) =>
+      typeof y === 'object' ? { id: String(y.id ?? y.year ?? y.name), name: String(y.name ?? y.year ?? y.id) } : { id: String(y), name: String(y) },
+    ).filter((y) => y.name && y.name !== 'undefined');
+  },
+
+  async animeTypes() {
+    const json = await request('/api/anime/types', { ttl: 30 * 60 * 1000 });
+    return extractList(json.data).map((t) =>
+      typeof t === 'object' ? { id: String(t.id ?? t.name ?? t.type), name: String(t.name ?? t.type ?? t.id) } : { id: String(t), name: String(t) },
+    ).filter((t) => t.name && t.name !== 'undefined');
+  },
+
+  async animeSearch({ q = '', genre = '', sort = 'views', page = 0 } = {}) {
+    const json = await request(`/api/anime/search${qs({ q, genre, sort, page })}`);
+    return mapList(json.data, normalizeAnime);
+  },
+
+  async animeByGenre(id, page = 0) {
+    const json = await request(`/api/anime/genre/${encodeURIComponent(id)}${qs({ page })}`);
+    return mapList(json.data, normalizeAnime);
+  },
+
+  async animeByStudio(name, page = 0) {
+    const json = await request(`/api/anime/studio${qs({ name, page })}`);
+    return mapList(json.data, normalizeAnime);
+  },
+
+  async animeByYear(year, season = '', page = 0) {
+    const json = await request(`/api/anime/year/${encodeURIComponent(year)}${qs({ season, page })}`);
+    return mapList(json.data, normalizeAnime);
+  },
+
+  async animeByType(type, page = 0) {
+    const json = await request(`/api/anime/type/${encodeURIComponent(type)}${qs({ page })}`);
+    return mapList(json.data, normalizeAnime);
+  },
+
+  async animeDetail(id) {
+    const json = await request(`/api/anime/detail/${encodeURIComponent(id)}`);
+    const raw = json.data || {};
+    const anime = normalizeAnime(raw);
+    const episodes = (Array.isArray(raw.episodes) ? raw.episodes : [])
+      .map(normalizeEpisode).filter(Boolean)
+      .sort((a, b) => (parseFloat(a.index) || 0) - (parseFloat(b.index) || 0));
+    return { anime, episodes, episodeTotal: raw.episode_total ?? episodes.length, seasons: raw.seasons || [] };
+  },
+
+  async animeEpisodes(id) {
+    const json = await request(`/api/anime/episodes/${encodeURIComponent(id)}`);
+    return mapList(json.data, normalizeEpisode)
+      .sort((a, b) => (parseFloat(a.index) || 0) - (parseFloat(b.index) || 0));
+  },
+
+  async animeStream(episodeId) {
+    // URL stream punya masa berlaku + kunci IP, jadi jangan di-cache lama.
+    const json = await request(`/api/anime/stream/${encodeURIComponent(episodeId)}`, { ttl: 60 * 1000 });
+    const data = json.data || {};
+    const servers = (Array.isArray(data.servers) ? data.servers : []).map((s, i) => ({
+      key: `${s.server_id ?? s.name ?? 'server'}-${s.quality ?? i}`,
+      serverId: s.server_id ? String(s.server_id) : null,
+      name: s.name || 'Server',
+      quality: s.quality || null,
+      type: (s.type || 'direct').toLowerCase(),
+      url: s.stream_url || s.url || s.embed_url || s.iframe || null,
+      downloadUrl: s.download_url || null,
+      expiresAt: s.expires_at || null,
+    })).filter((s) => s.url);
+    return {
+      episode: data.episode ? normalizeEpisode(data.episode) : null,
+      episodeNext: data.episode_next ? normalizeEpisode(data.episode_next) : null,
+      servers,
+    };
+  },
+
+  /* ---------------- Endpoint Komik ---------------- */
+
+  async comicHome() {
+    const json = await request('/api/komik/home');
+    return { sections: extractSections(json.data, normalizeComic) };
+  },
+
+  async comicList(page = 1) {
+    const json = await request(`/api/komik/list${qs({ page })}`);
+    return mapList(json.data, normalizeComic);
+  },
+
+  async comicLatest(type = '') {
+    const path = type ? `/api/komik/latest/${encodeURIComponent(type)}` : '/api/komik/latest';
+    const json = await request(path);
+    const sections = extractSections(json.data, normalizeComic);
+    return sections.length ? sections.flatMap((s) => s.items) : mapList(json.data, normalizeComic);
+  },
+
+  async comicHot() {
+    const json = await request('/api/komik/hot');
+    const sections = extractSections(json.data, normalizeComic);
+    return sections.length ? sections.flatMap((s) => s.items) : mapList(json.data, normalizeComic);
+  },
+
+  async comicPopular() {
+    const json = await request('/api/komik/popular');
+    const sections = extractSections(json.data, normalizeComic);
+    return sections.length ? sections.flatMap((s) => s.items) : mapList(json.data, normalizeComic);
+  },
+
+  async comicRecommended() {
+    const json = await request('/api/komik/rekomendasi');
+    const sections = extractSections(json.data, normalizeComic);
+    return sections.length ? sections.flatMap((s) => s.items) : mapList(json.data, normalizeComic);
+  },
+
+  async comicSearch(q) {
+    const json = await request(`/api/komik/search${qs({ q })}`);
+    const sections = extractSections(json.data, normalizeComic);
+    return sections.length ? sections.flatMap((s) => s.items) : mapList(json.data, normalizeComic);
+  },
+
+  async comicDetail(id) {
+    // Endpoint ini bisa lambat; beri waktu lebih panjang.
+    const json = await request(`/api/komik/detail/${encodeURIComponent(id)}`, { timeout: 45000 });
+    const raw = json.data?.series || json.data?.detail || json.data || {};
+    const comic = normalizeComic(Array.isArray(raw) ? raw[0] : raw);
+    const chaptersRaw = raw.chapters || raw.chapter_list || json.data?.chapters || [];
+    const chapters = (Array.isArray(chaptersRaw) ? chaptersRaw : []).map(normalizeChapter).filter(Boolean);
+    return { comic, chapters };
+  },
+
+  async comicChapters(id) {
+    const json = await request(`/api/komik/chapters/${encodeURIComponent(id)}`, { timeout: 30000 });
+    return mapList(json.data, normalizeChapter)
+      .sort((a, b) => (parseFloat(a.number) || 0) - (parseFloat(b.number) || 0));
+  },
+
+  async comicRead(id, chapter) {
+    const json = await request(
+      `/api/komik/read/${encodeURIComponent(id)}/${encodeURIComponent(chapter)}`,
+      { timeout: 45000 },
+    );
+    return { images: extractImages(json.data), raw: json.data };
+  },
+};
+
+/** Bentuk gambar reader bisa beragam — terima semuanya secara defensif. */
+function extractImages(data) {
+  const urls = [];
+  const push = (v) => {
+    if (typeof v === 'string' && /^https?:\/\//.test(v)) urls.push(v);
+    else if (v && typeof v === 'object') {
+      const u = v.url || v.image || v.src || v.link || v.file;
+      if (typeof u === 'string' && /^https?:\/\//.test(u)) urls.push(u);
+    }
+  };
+  const walk = (node, depth = 0) => {
+    if (!node || depth > 4) return;
+    if (Array.isArray(node)) { node.forEach(push); return; }
+    if (typeof node === 'object') {
+      for (const key of ['images', 'pages', 'data', 'chapter_images', 'image_list', 'content']) {
+        if (node[key]) { walk(node[key], depth + 1); return; }
+      }
+    }
+  };
+  walk(data);
+  return [...new Set(urls)];
+}
