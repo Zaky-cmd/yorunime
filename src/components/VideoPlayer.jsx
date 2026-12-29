@@ -1,6 +1,6 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import {
-  FastForward, Gauge, Loader2, Maximize, Minimize, Pause, Play, Rewind,
+  FastForward, Gauge, Loader2, Maximize, Minimize, Pause, Play, Rewind, SkipForward as SkipOpeningIcon,
   SkipBack, SkipForward, Volume2, VolumeX,
 } from 'lucide-react';
 import { formatTime } from '../utils/format';
@@ -13,7 +13,7 @@ const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
  * Sumber embed/iframe ditangani di halaman Watch.
  */
 const VideoPlayer = forwardRef(function VideoPlayer(
-  { src, poster, startAt = 0, onProgress, onEnded, onNext, onPrev, hasNext, hasPrev, theater, onStall, fallbackSrc, onFatalError },
+  { src, poster, startAt = 0, onProgress, onEnded, onNext, onPrev, hasNext, hasPrev, theater, onStall, fallbackSrc, onFatalError, hlsHint = false, autoSkipOpening = false, onSkipOpening },
   ref,
 ) {
   const videoRef = useRef(null);
@@ -33,6 +33,7 @@ const VideoPlayer = forwardRef(function VideoPlayer(
   const [failed, setFailed] = useState(false);
   const triedFallbackRef = useRef(false);
   const stallRef = useRef({ since: null, fired: false, lastTime: 0 });
+  const autoSkippedRef = useRef(false);
 
   useImperativeHandle(ref, () => ({
     seekTo: (t) => { if (videoRef.current) videoRef.current.currentTime = t; },
@@ -49,12 +50,14 @@ const VideoPlayer = forwardRef(function VideoPlayer(
     setFailed(false);
     triedFallbackRef.current = false;
     stallRef.current = { since: Date.now(), fired: false, lastTime: 0 };
-    const isHls = /\.m3u8(\?|$)/i.test(src);
+    autoSkippedRef.current = false;
+    const isHls = hlsHint || /\.m3u8(\?|$)/i.test(src);
     if (isHls && !video.canPlayType('application/vnd.apple.mpegurl')) {
       import('hls.js').then(({ default: Hls }) => {
         if (cancelled) return;
         if (Hls.isSupported()) {
           hls = new Hls({ enableWorker: true });
+          hls.on(Hls.Events.ERROR, (_, data) => { if (data?.fatal) onError(); });
           hls.loadSource(src);
           hls.attachMedia(video);
         } else {
@@ -142,6 +145,17 @@ const VideoPlayer = forwardRef(function VideoPlayer(
     pokeControls();
   }, [pokeControls]);
 
+  // Skip Opening: API tidak menyediakan timestamp opening, jadi heuristik
+  // jujur — tombol muncul di 0-150 detik dan melompat +85 detik.
+  const skipOpening = useCallback(() => {
+    const v = videoRef.current;
+    if (!v) return;
+    v.currentTime = Math.min((v.currentTime || 0) + 85, Math.max(0, (v.duration || 0) - 1));
+    setTime(v.currentTime);
+    onSkipOpening?.();
+    pokeControls();
+  }, [onSkipOpening, pokeControls]);
+
   const toggleFullscreen = useCallback(() => {
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
     else wrapRef.current?.requestFullscreen?.().catch(() => {});
@@ -161,6 +175,7 @@ const VideoPlayer = forwardRef(function VideoPlayer(
         case 'arrowdown': e.preventDefault(); v.volume = Math.max(0, v.volume - 0.1); setVolume(v.volume); break;
         case 'm': v.muted = !v.muted; setMuted(v.muted); break;
         case 'f': toggleFullscreen(); break;
+        case 's': skipOpening(); break;
         case 'n': if (hasNext) onNext?.(); break;
         case 'p': if (hasPrev) onPrev?.(); break;
         default: break;
@@ -168,7 +183,7 @@ const VideoPlayer = forwardRef(function VideoPlayer(
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [togglePlay, seekBy, toggleFullscreen, hasNext, hasPrev, onNext, onPrev]);
+  }, [togglePlay, seekBy, toggleFullscreen, hasNext, hasPrev, onNext, onPrev, skipOpening]);
 
   const progress = duration ? (time / duration) * 100 : 0;
 
@@ -196,6 +211,12 @@ const VideoPlayer = forwardRef(function VideoPlayer(
         onDurationChange={(e) => setDuration(e.target.duration || 0)}
         onTimeUpdate={(e) => {
           setTime(e.target.currentTime);
+          if (autoSkipOpening && !autoSkippedRef.current
+            && e.target.currentTime > 1 && e.target.currentTime < 150
+            && e.target.duration > 240) {
+            autoSkippedRef.current = true;
+            skipOpening();
+          }
           if (Date.now() - lastReport.current > 5000) {
             lastReport.current = Date.now();
             onProgress?.(e.target.currentTime, e.target.duration || 0);
@@ -232,6 +253,13 @@ const VideoPlayer = forwardRef(function VideoPlayer(
           <span className="flex h-[72px] w-[72px] items-center justify-center rounded-full bg-violet2 text-white shadow-glow transition hover:scale-105 active:scale-95">
             <Play className="ml-1 h-8 w-8 fill-current" />
           </span>
+        </button>
+      )}
+
+      {time < 150 && duration > 240 && !failed && (
+        <button onClick={skipOpening}
+          className="absolute bottom-24 right-4 z-10 inline-flex items-center gap-2 rounded-full bg-violet2 px-5 py-2.5 text-sm font-bold text-white shadow-glow transition hover:bg-violet-500 active:scale-95 sm:bottom-28 sm:right-6">
+          <SkipOpeningIcon className="h-4 w-4" /> Skip Opening
         </button>
       )}
 
@@ -287,6 +315,10 @@ const VideoPlayer = forwardRef(function VideoPlayer(
           <span className="ml-1 text-xs font-medium tabular-nums text-zinc-300 sm:text-sm">
             {formatTime(time)} <span className="text-zinc-500">/ {formatTime(duration)}</span>
           </span>
+          <button onClick={skipOpening} aria-label="Skip opening 85 detik" title="Skip Opening (+85 detik, tombol S)"
+            className="ml-1 hidden h-10 items-center gap-1 rounded-full px-2.5 text-xs font-bold text-white transition hover:bg-white/15 active:scale-90 min-[420px]:flex">
+            <SkipOpeningIcon className="h-4 w-4" /> +85s
+          </button>
           <div className="ml-auto flex items-center gap-1.5 sm:gap-2.5">
             <label className="flex items-center gap-1.5 rounded-full bg-white/10 px-2.5 py-1.5 text-xs font-semibold text-white">
               <Gauge className="h-4 w-4" />

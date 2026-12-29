@@ -10,8 +10,8 @@ import { useLibrary } from '../context/LibraryContext';
 import VideoPlayer from '../components/VideoPlayer';
 import { ErrorState } from '../components/States';
 
-// Sanka Vollerei: sumber direct MP4/HLS diputar custom player,
-// server embed diputar iframe. Klasifikasi sudah di services/api.js.
+// Sanka Vollerei: server direct + embed yang berhasil di-resolve diputar
+// custom player YORUNIME; embed asli hanya server cadangan berlabel jelas.
 const isEmbed = (s) => Boolean(s) && s.type !== 'direct';
 
 export default function Watch() {
@@ -137,7 +137,10 @@ export default function Watch() {
       {!activeServer ? (
         <div className="skeleton aspect-video w-full rounded-3xl" />
       ) : isEmbed(activeServer) ? (
-        <div className="aspect-video w-full overflow-hidden rounded-3xl border border-white/[0.07] bg-black shadow-card">
+        <div className="relative aspect-video w-full overflow-hidden rounded-3xl border border-white/[0.07] bg-black shadow-card">
+          <span className="absolute left-3 top-3 z-10 rounded-full bg-black/70 px-3 py-1 text-xs font-bold text-zinc-200">
+            Server cadangan (embed) — Skip Opening & resume tidak tersedia di sini
+          </span>
           <iframe
             key={activeServer.key}
             src={activeServer.url}
@@ -163,6 +166,9 @@ export default function Watch() {
           onProgress={saveProgress}
           onEnded={handleEnded}
           onFatalError={handleVideoFatal}
+          hlsHint={Boolean(activeServer.hlsHint)}
+          autoSkipOpening={Boolean(settings.autoSkipOpening)}
+          onSkipOpening={() => showToast('Opening diskip, gas nonton!')}
           onStall={() => {
             const idx = servers.findIndex((srv) => srv.key === activeServer.key);
             const nextServer = servers[idx + 1];
@@ -234,21 +240,29 @@ export default function Watch() {
             <h2 className="flex items-center gap-2 text-sm font-extrabold uppercase tracking-wide text-zinc-300">
               <Server className="h-4 w-4 text-electric" /> Server & Kualitas
             </h2>
-            <div className="mt-3 flex flex-wrap gap-2">
-              {servers.map((s) => (
-                <button key={s.key} onClick={() => { setServerKey(s.key); if (s.quality) updateSettings({ quality: s.quality }); }} aria-pressed={activeServer?.key === s.key}
-                  className={`rounded-full px-4 py-2 text-sm font-semibold transition active:scale-95 ${
-                    activeServer?.key === s.key
-                      ? 'bg-violet2 text-white shadow-glow'
-                      : 'border border-white/[0.09] bg-white/[0.03] text-zinc-300 hover:border-violet2/50 hover:text-white'
-                  }`}>
-                  {s.name}{s.quality ? ` • ${s.quality}` : ''}
-                </button>
-              ))}
-            </div>
+            {[
+              { title: 'Custom Player YORUNIME', items: servers.filter((srv) => srv.custom) },
+              { title: 'Server Cadangan (Embed)', items: servers.filter((srv) => !srv.custom) },
+            ].filter((g) => g.items.length).map((group) => (
+              <div key={group.title} className="mt-4 first:mt-3">
+                <p className="text-xs font-bold uppercase tracking-wide text-zinc-500">{group.title}</p>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {group.items.map((s) => (
+                    <button key={s.key} onClick={() => { setServerKey(s.key); setVideoFailed(false); fatalRef.current = 0; }} aria-pressed={activeServer?.key === s.key}
+                      className={`rounded-full px-4 py-2 text-sm font-semibold transition active:scale-95 ${
+                        activeServer?.key === s.key
+                          ? 'bg-violet2 text-white shadow-glow'
+                          : 'border border-white/[0.09] bg-white/[0.03] text-zinc-300 hover:border-violet2/50 hover:text-white'
+                      }`}>
+                      {s.name}{s.quality ? ` • ${s.quality}` : ''}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ))}
             <p className="mt-3 flex items-center gap-1.5 text-xs text-zinc-500">
               <MonitorPlay className="h-3.5 w-3.5" />
-              Video macet? Ganti server lain di atas. Shortcut: spasi putar/jeda, ←/→ lompat 10 detik, F layar penuh, N episode berikutnya.
+              Custom player jadi pilihan utama; embed hanya cadangan. Shortcut: spasi putar/jeda, ←/→ lompat 10 detik, S skip opening, F layar penuh, N episode berikutnya.
             </p>
           </section>
         )}

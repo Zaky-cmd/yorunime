@@ -356,8 +356,29 @@ const producers = {
     return { day: null, banners: [], sections };
   },
 
-  async animeSection(name) {
-    const json = await request(`${ANIME}/${enc(name)}?page=1`);
+  async animeSection(name, page = 0) {
+    const json = await request(`${ANIME}/${enc(name)}?page=${page + 1}`);
+    return dedupeById(mapList(json.data, normalizeAnime));
+  },
+
+  async animeSuggest(q) {
+    if (!q || q.trim().length < 2) return [];
+    const json = await request(`${ANIME}/search/suggest${qs({ q: q.trim() })}`);
+    return dedupeById(mapList(json.data, normalizeAnime)).slice(0, 8);
+  },
+
+  async animeStatuses() {
+    const data = await filterListRaw();
+    return (data.status || data.statuses || []).map((t) => ({ id: t.value, name: t.name })).filter((t) => t.id && t.name);
+  },
+
+  async animeOrders() {
+    const data = await filterListRaw();
+    return (data.orders || []).map((t) => ({ id: t.value, name: t.name })).filter((t) => t.id && t.name);
+  },
+
+  async animeByStatus(status, page = 0) {
+    const json = await request(`${ANIME}/status/${enc(String(status).toLowerCase())}?page=${page + 1}`);
     return mapList(json.data, normalizeAnime);
   },
 
@@ -410,7 +431,7 @@ const producers = {
       return items;
     }
     if (genre) return producers.animeByGenre(genre, page);
-    const order = { views: 'views', favorites: 'score', latest: 'update', title: 'title_az' }[sort] || 'views';
+    const order = { views: 'popular', favorites: 'score', latest: 'update', title: 'title_az' }[sort] || sort || 'views';
     const json = await request(`${ANIME}/order/${enc(order)}?page=${p}`);
     return mapList(json.data, normalizeAnime);
   },
@@ -476,25 +497,62 @@ const producers = {
     if (data.default_iframe && !rawServers.some((s) => s.url === data.default_iframe)) {
       rawServers.unshift({ name: 'Server Utama', url: data.default_iframe, type: 'embed', quality: null });
     }
+    const RESOLVABLE_HOSTS = ['blogger.com', 'mp4upload.com', 'minochinos.com', 'callistanise.com', 'novaplayer.top', 'short.icu'];
+    const hostOf = (u) => { try { return new URL(u).hostname.toLowerCase(); } catch { return ''; } };
+    const isResolvable = (u) => RESOLVABLE_HOSTS.some((h) => hostOf(u) === h || hostOf(u).endsWith(`.${h}`));
     const seen = new Set();
-    const servers = rawServers
-      .filter((s) => s.url && !seen.has(s.url) && seen.add(s.url))
-      .map((s, i) => {
-        const direct = /\.mp4(\?|$)/i.test(s.url) || /\.m3u8(\?|$)/i.test(s.url) || s.type === 'direct';
-        return {
-          key: `${s.name}-${i}`,
-          serverId: null,
-          name: s.name,
-          quality: s.quality || null,
-          type: direct ? 'direct' : 'embed',
-          url: s.url,
-          rawUrl: null,
-          downloadUrl: null,
-          expiresAt: null,
-        };
-      })
-      // Sumber direct (custom player) duluan, embed sesudahnya.
-      .sort((a, b) => (a.type === b.type ? 0 : a.type === 'direct' ? -1 : 1));
+    const unique = rawServers.filter((srv) => srv.url && !seen.has(srv.url) && seen.add(srv.url));
+    // Mirror Pixel HD versi animekompi/stream (terbukti 502) dibuang bila
+    // ada Pixel direct pixeldrain dengan nama sama.
+    const directNames = new Set(unique
+      .filter((srv) => srv.type === 'direct' || /pixeldrain\.com\/api\/file\//i.test(srv.url))
+      .map((srv) => srv.name.toLowerCase()));
+    const servers = [];
+    unique.forEach((srv, i) => {
+      const host = hostOf(srv.url);
+      const isPixelDirect = /pixeldrain\.com\/api\/file\//i.test(srv.url);
+      const isFile = /\.(mp4|m3u8)(\?|$)/i.test(srv.url);
+      if (!isPixelDirect && directNames.has(srv.name.toLowerCase()) && host.endsWith('animekompi.sbs')) return;
+      const base = {
+        key: `${srv.name}-${i}`,
+        serverId: null,
+        name: srv.name,
+        quality: srv.quality || null,
+        rawUrl: null,
+        downloadUrl: null,
+        expiresAt: null,
+      };
+      if (isPixelDirect || isFile || (srv.type === 'direct' && !isResolvable(srv.url))) {
+        servers.push({ ...base, type: 'direct', custom: true, priority: isPixelDirect ? 0 : 2, url: srv.url });
+        return;
+      }
+      if (isResolvable(srv.url)) {
+        // Custom player lewat resolver same-origin; embed asli tetap
+        // disimpan sebagai server cadangan terpisah di urutan terakhir.
+        servers.push({
+          ...base,
+          type: 'direct',
+          custom: true,
+          resolved: true,
+          hlsHint: /minochinos|callistanise|novaplayer|short\.icu/.test(host),
+          priority: /blogger|mp4upload/.test(host) ? 1 : 3,
+          url: `/api/resolve?url=${encodeURIComponent(srv.url)}`,
+          embedUrl: srv.url,
+        });
+        servers.push({
+          ...base,
+          key: `${srv.name}-embed-${i}`,
+          name: `${srv.name} (cadangan)`,
+          type: 'embed',
+          custom: false,
+          priority: 9,
+          url: srv.url,
+        });
+        return;
+      }
+      servers.push({ ...base, type: 'embed', custom: false, priority: 9, url: srv.url });
+    });
+    servers.sort((a, b) => a.priority - b.priority);
     const downloads = (Array.isArray(data.downloads) ? data.downloads : []).flatMap((d) =>
       (Array.isArray(d.links) ? d.links : []).map((l) => ({
         name: l.server || 'Download',
@@ -629,6 +687,11 @@ const CACHE_RULES = {
   animeYears: { ttl: MAX_STALE },
   animeTypes: { ttl: MAX_STALE },
   animeSearch: { ttl: 5 * 60 * 1000, persist: false },
+  animeSection: { ttl: 10 * 60 * 1000 },
+  animeSuggest: { ttl: 5 * 60 * 1000, persist: false },
+  animeStatuses: { ttl: MAX_STALE },
+  animeOrders: { ttl: MAX_STALE },
+  animeByStatus: { ttl: 10 * 60 * 1000, persist: false },
   animeByGenre: { ttl: 10 * 60 * 1000, persist: false },
   animeByStudio: { ttl: 10 * 60 * 1000, persist: false },
   animeByYear: { ttl: 10 * 60 * 1000, persist: false },

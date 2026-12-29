@@ -102,6 +102,20 @@ export default function Profile() {
 
         <div className="mt-3 flex items-center justify-between gap-4 rounded-2xl border border-white/[0.06] bg-white/[0.02] px-4 py-3.5">
           <div>
+            <p className="text-sm font-semibold">Auto-skip opening</p>
+            <p className="text-xs text-zinc-500">Di custom player, opening langsung dilompat 85 detik sekali per episode.</p>
+          </div>
+          <button onClick={() => updateSettings({ autoSkipOpening: !settings.autoSkipOpening })}
+            aria-pressed={Boolean(settings.autoSkipOpening)} aria-label="Auto-skip opening"
+            className="shrink-0 transition active:scale-90">
+            {settings.autoSkipOpening
+              ? <ToggleRight className="h-8 w-8 text-electric" />
+              : <ToggleLeft className="h-8 w-8 text-zinc-500" />}
+          </button>
+        </div>
+
+        <div className="mt-3 flex items-center justify-between gap-4 rounded-2xl border border-white/[0.06] bg-white/[0.02] px-4 py-3.5">
+          <div>
             <p className="text-sm font-semibold">Mode baca komik</p>
             <p className="text-xs text-zinc-500">Vertikal buat scroll santai, horizontal per halaman.</p>
           </div>

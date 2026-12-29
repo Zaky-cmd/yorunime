@@ -7,7 +7,7 @@ import { useLibrary } from '../context/LibraryContext';
 import HeroBanner from '../components/HeroBanner';
 import { AnimeCard, ComicCard, PosterImage } from '../components/Cards';
 import { Carousel, LazySection, Reveal, SectionHeader } from '../components/Section';
-import { ErrorState, HeroSkeleton, RowSkeleton } from '../components/States';
+import { EmptyState, ErrorState, HeroSkeleton, RowSkeleton } from '../components/States';
 import { timeAgo } from '../utils/format';
 
 const ANIME_SECTION_TITLES = {
@@ -115,6 +115,38 @@ function ContinueRows() {
   );
 }
 
+const EXTRA_SECTIONS = [
+  { key: 'terbaru', title: 'Anime Terbaru', to: '/anime?tab=terbaru' },
+  { key: 'movie', title: 'Movie', to: '/anime?tab=movie' },
+  { key: 'donghua', title: 'Donghua', to: '/anime?tab=donghua' },
+  { key: 'batch', title: 'Batch Sekaligus Tamat', to: '/anime?tab=batch' },
+  { key: 'live-action', title: 'Live Action', to: '/anime?tab=live-action' },
+  { key: 'upcoming', title: 'Segera Tayang', to: '/anime?tab=upcoming' },
+];
+
+// Section endpoint tambahan: request baru jalan saat section mendekati
+// viewport (LazySection menunda mount), jadi home tidak menembak semua
+// endpoint sekaligus dan rate limit 30/menit tetap aman.
+function ExtraAnimeSection({ section }) {
+  const data = useApi(() => api.animeSection(section.key, 0), [section.key],
+    { initial: peekCache(cacheKey('animeSection', section.key, 0)) });
+  return (
+    <>
+      <SectionHeader title={section.title} icon={Clapperboard} to={section.to} />
+      {data.loading && <RowSkeleton />}
+      {data.error && !data.loading && <ErrorState onRetry={data.retry} message="Section ini belum bisa dimuat. Coba lagi bentar ya." />}
+      {!data.loading && !data.error && data.data?.length === 0 && (
+        <EmptyState message="Lagi kosong dari API-nya." />
+      )}
+      {data.data?.length > 0 && (
+        <Carousel label={section.key}>
+          {data.data.slice(0, 12).map((a) => <AnimeCard key={a.id} anime={a} />)}
+        </Carousel>
+      )}
+    </>
+  );
+}
+
 export default function Home() {
   const anime = useApi(() => api.animeHome(), [], { initial: peekCache(cacheKey('animeHome')) });
   const comic = useApi(() => api.comicHome(), [], { initial: peekCache(cacheKey('comicHome')) });
@@ -160,6 +192,12 @@ export default function Home() {
           <Carousel label={section.key}>
             {section.items.slice(0, 12).map((a) => <AnimeCard key={a.id} anime={a} />)}
           </Carousel>
+        </LazySection>
+      ))}
+
+      {EXTRA_SECTIONS.map((section) => (
+        <LazySection key={section.key} className="mt-12">
+          <ExtraAnimeSection section={section} />
         </LazySection>
       ))}
 

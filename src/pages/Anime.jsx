@@ -7,6 +7,17 @@ import { AnimeCard } from '../components/Cards';
 import { EmptyState, ErrorState, PosterSkeleton } from '../components/States';
 
 const DAYS = ['SEMUA', 'SENIN', 'SELASA', 'RABU', 'KAMIS', 'JUMAT', 'SABTU', 'MINGGU'];
+const CATEGORIES = [
+  { id: 'jelajah', label: 'Jelajah' },
+  { id: 'terbaru', label: 'Terbaru' },
+  { id: 'movie', label: 'Movie' },
+  { id: 'donghua', label: 'Donghua' },
+  { id: 'batch', label: 'Batch' },
+  { id: 'live-action', label: 'Live Action' },
+  { id: 'tokusatsu', label: 'Tokusatsu' },
+  { id: 'upcoming', label: 'Upcoming' },
+  { id: 'jadwal', label: 'Jadwal' },
+];
 const SORTS = [
   { value: 'views', label: 'Paling ditonton' },
   { value: 'favorites', label: 'Paling difavoritkan' },
@@ -38,7 +49,8 @@ export default function Anime() {
   const [year, setYear] = useState('');
   const [type, setType] = useState('');
   const [season, setSeason] = useState('');
-  const [sort, setSort] = useState('views');
+  const [status, setStatus] = useState('');
+  const [sort, setSort] = useState('popular');
   const [page, setPage] = useState(0);
   const [items, setItems] = useState([]);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -49,16 +61,24 @@ export default function Anime() {
   const studios = useApi(() => api.animeStudios(), []);
   const years = useApi(() => api.animeYears(), []);
   const types = useApi(() => api.animeTypes(), []);
+  const statuses = useApi(() => api.animeStatuses(), []);
+  const orders = useApi(() => api.animeOrders(), []);
+  const suggestions = useApi(
+    () => (tab === 'jelajah' && debouncedQuery.trim().length >= 2 ? api.animeSuggest(debouncedQuery) : Promise.resolve([])),
+    [tab, debouncedQuery],
+  );
   const schedule = useApi(() => (tab === 'jadwal' ? api.animeSchedule(day) : Promise.resolve(null)), [tab, day]);
 
   const fetchPage = useCallback(async (p) => {
+    if (tab !== 'jelajah' && tab !== 'jadwal') return api.animeSection(tab, p);
     // Prioritas filter paling spesifik; sisanya diterapkan API search bila memungkinkan.
+    if (status) return api.animeByStatus(status, p);
     if (studio) return api.animeByStudio(studio, p);
     if (year) return api.animeByYear(year, season, p);
     if (type) return api.animeByType(type, p);
     if (genre && !debouncedQuery) return api.animeByGenre(genre, p);
     return api.animeSearch({ q: debouncedQuery, genre, sort, page: p });
-  }, [studio, year, season, type, genre, debouncedQuery, sort]);
+  }, [tab, status, studio, year, season, type, genre, debouncedQuery, sort]);
 
   const list = useApi(() => fetchPage(0), [fetchPage]);
 
@@ -86,9 +106,9 @@ export default function Anime() {
   };
 
   const resetFilters = () => {
-    setQuery(''); setGenre(''); setStudio(''); setYear(''); setType(''); setSeason(''); setSort('views');
+    setQuery(''); setGenre(''); setStudio(''); setYear(''); setType(''); setSeason(''); setStatus(''); setSort('popular');
   };
-  const hasFilters = query || genre || studio || year || type || season;
+  const hasFilters = query || genre || studio || year || type || season || status;
 
   const genreGroups = useMemo(() => {
     const groups = {};
@@ -110,11 +130,11 @@ export default function Anime() {
           </h1>
           <p className="mt-1 text-sm text-zinc-500">Cari anime favorit lo, filter sesuka hati.</p>
         </div>
-        <div className="glass flex rounded-full p-1" role="tablist" aria-label="Mode anime">
-          {[{ id: 'jelajah', label: 'Jelajah', icon: Compass }, { id: 'jadwal', label: 'Jadwal', icon: CalendarDays }].map(({ id, label, icon: Icon }) => (
+        <div className="glass no-scrollbar -mx-4 flex max-w-full gap-1 overflow-x-auto rounded-full p-1 sm:mx-0" role="tablist" aria-label="Kategori anime">
+          {CATEGORIES.map(({ id, label }) => (
             <button key={id} role="tab" aria-selected={tab === id} onClick={() => setTab(id)}
-              className={`flex items-center gap-1.5 rounded-full px-4 py-2 text-sm font-semibold transition ${tab === id ? 'bg-violet2 text-white shadow-glow' : 'text-zinc-400 hover:text-white'}`}>
-              <Icon className="h-4 w-4" /> {label}
+              className={`flex shrink-0 items-center gap-1.5 rounded-full px-4 py-2 text-sm font-semibold transition ${tab === id ? 'bg-violet2 text-white shadow-glow' : 'text-zinc-400 hover:text-white'}`}>
+              {id === 'jelajah' ? <Compass className="h-4 w-4" /> : id === 'jadwal' ? <CalendarDays className="h-4 w-4" /> : null} {label}
             </button>
           ))}
         </div>
@@ -159,7 +179,17 @@ export default function Anime() {
                 className="w-full rounded-2xl border border-white/[0.08] bg-ink/60 py-3 pl-12 pr-4 text-sm outline-none transition placeholder:text-zinc-600 focus:border-violet2/60 focus:ring-2 focus:ring-violet2/25"
               />
             </div>
-            <div className="mt-3 grid grid-cols-2 gap-2.5 md:grid-cols-3 xl:grid-cols-6">
+            {tab === 'jelajah' && suggestions.data?.length > 0 && (
+              <div className="mt-3 flex flex-wrap gap-2" aria-label="Saran pencarian">
+                {suggestions.data.map((a) => (
+                  <Link key={a.id} to={`/anime/${a.id}`}
+                    className="rounded-full border border-violet2/30 bg-violet2/10 px-3.5 py-1.5 text-sm font-medium text-zinc-200 transition hover:bg-violet2 hover:text-white active:scale-95">
+                    {a.title}
+                  </Link>
+                ))}
+              </div>
+            )}
+            <div className="mt-3 grid grid-cols-2 gap-2.5 md:grid-cols-3 xl:grid-cols-7">
               <Select label="Genre" placeholder="Semua genre" value={genre} onChange={setGenre}
                 options={(genres.data || []).map((g) => ({ id: g.id, name: g.name }))} />
               <Select label="Studio" placeholder="Semua studio" value={studio} onChange={setStudio}
@@ -170,11 +200,13 @@ export default function Anime() {
                 options={['Winter', 'Spring', 'Summer', 'Fall'].map((s) => ({ id: s, name: s }))} />
               <Select label="Tipe" placeholder="Semua tipe" value={type} onChange={setType}
                 options={types.data || []} />
+              <Select label="Status" placeholder="Semua status" value={status} onChange={setStatus}
+                options={statuses.data || []} />
               <label className="relative block">
                 <span className="sr-only">Urutkan</span>
                 <select value={sort} onChange={(e) => setSort(e.target.value)} aria-label="Urutkan"
                   className="w-full appearance-none rounded-2xl border border-white/[0.08] bg-panel py-2.5 pl-3.5 pr-9 text-sm font-medium text-zinc-200 outline-none transition focus:border-violet2/60">
-                  {SORTS.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
+                  {(orders.data?.length ? orders.data.map((o) => ({ value: o.id, label: o.name })) : SORTS).map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
                 </select>
                 <SlidersHorizontal className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" />
               </label>
@@ -205,7 +237,7 @@ export default function Anime() {
             {list.loading && <PosterSkeleton count={14} />}
             {list.error && !list.loading && <ErrorState onRetry={list.retry} />}
             {!list.loading && !list.error && items.length === 0 && (
-              <EmptyState message="Belum nemu anime yang cocok. Coba kata kunci atau filter lain ya." />
+              <EmptyState message={tab === 'jelajah' ? 'Belum nemu anime yang cocok. Coba kata kunci atau filter lain ya.' : 'Kategori ini lagi kosong dari API-nya. Coba kategori lain ya.'} />
             )}
             {!list.loading && items.length > 0 && (
               <>

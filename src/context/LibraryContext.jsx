@@ -24,9 +24,10 @@ export function LibraryProvider({ children }) {
   const [readHistory, setReadHistory] = useState(() => cleanList(load('readHistory', []), ['comicId', 'chapterId']));
   const [recentlyViewed, setRecentlyViewed] = useState(() => cleanList(load('recentlyViewed', []), ['id']));
   const [searchHistory, setSearchHistory] = useState(() => load('searchHistory', []));
-  const [settings, setSettings] = useState(() =>
-    load('settings', { displayName: '', autoNext: true, readerMode: 'vertical', readerZoom: 100 }),
-  );
+  const [settings, setSettings] = useState(() => ({
+    displayName: '', autoNext: true, autoSkipOpening: false, readerMode: 'vertical', readerZoom: 100,
+    ...load('settings', {}),
+  }));
   const [toast, setToast] = useState(null);
   const toastTimer = useRef(null);
 

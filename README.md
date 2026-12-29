@@ -2,9 +2,10 @@
 
 Platform streaming anime + baca manga, manhwa, dan manhua dalam satu aplikasi.
 Dibangun dengan React + Vite + Tailwind CSS + Framer Motion + Lucide + React Router.
-Tanpa backend dan tanpa database — semua data dari API publik
-Sanka Vollerei, bookmark & riwayat tersimpan lokal di browser
-(localStorage).
+Tanpa database — semua data dari API publik Sanka Vollerei, bookmark &
+riwayat tersimpan lokal di browser (localStorage). Satu function
+same-origin (`api/resolve.js`) me-resolve server embed episode menjadi
+file MP4/HLS supaya bisa diputar custom player YORUNIME.
 
 ## Cara Menjalankan
 
@@ -60,16 +61,22 @@ Satu-satunya sumber data: **Sanka Vollerei** —
   cache stale-while-revalidate persisten, dedupe request, debounce
   pencarian (450 ms), detail dipakai bersama antar halaman, dan
   pagination — katalog tidak pernah dimuat sekaligus.
-- Endpoint anime yang dipakai: `home`, `schedule`, `filterlist`
-  (genre/studio/musim/status/tipe/order), `search`, `genre/:slug`,
-  `studio/:slug`, `season/:season-year`, `filter?year=`, `type/:type`,
-  `order/:order`, `detail/:slug`, `episode/:slug`.
+- Endpoint anime yang dipakai: `home`, `terbaru`, `movie`, `donghua`,
+  `batch`, `live-action`, `tokusatsu`, `upcoming`, `schedule`,
+  `filterlist` (genre/studio/musim/status/tipe/order), `search`,
+  `search/suggest`, `genre/:slug`, `studio/:slug`,
+  `season/:season-year`, `filter?year=`, `status/:status`,
+  `type/:type`, `order/:order`, `detail/:slug`, `episode/:slug`.
+  Section kategori di Home dimuat lazy saat mendekati viewport.
 - Endpoint komik yang dipakai: `latest`, `populer`, `recomen`, `top`,
   `only/:type`, `search/:query`, `detail/:slug`, `chapter/:slug`.
-- ID internal adalah slug. Stream episode berupa server embed
-  (iframe) dan/atau sumber direct MP4/HLS bila API menyediakannya;
-  sumber direct diputar custom player, embed jadi pilihan server.
-  Link download episode ditampilkan bila API menyediakannya.
+- ID internal adalah slug. Stream episode: sumber direct (mis.
+  Pixeldrain) diputar custom player; server embed yang dikenal
+  (Blogger/GDrive, Mp4upload, VidHide, Uranus, HD Pahe) di-resolve
+  `api/resolve.js` (allowlist host, bukan open proxy) menjadi file
+  MP4/HLS untuk custom player yang sama. Embed asli hanya server
+  cadangan berlabel jelas. Link download episode ditampilkan bila
+  API menyediakannya.
 - Semua request terpusat di `src/services/api.js` (fetch + cache +
   normalisasi). Ganti base URL lewat `VITE_API_BASE_URL`
   (lihat `.env.example`).
@@ -80,15 +87,18 @@ Satu-satunya sumber data: **Sanka Vollerei** —
 ## Fitur
 
 - **Home** — hero anime trending (auto-slide), Lanjut Nonton, Lanjut Baca,
-  carousel section anime & komik dari API.
-- **Anime** — jelajah + pencarian, filter genre/studio/tahun/musim/tipe,
-  sortir, pagination "Muat Lebih Banyak", tab Jadwal per hari.
+  carousel section anime & komik, plus section lazy Terbaru/Movie/
+  Donghua/Batch/Live Action/Upcoming dari API.
+- **Anime** — tab Jelajah/Terbaru/Movie/Donghua/Batch/Live Action/
+  Tokusatsu/Upcoming/Jadwal, pencarian + saran, filter
+  genre/studio/tahun/musim/status/tipe, urutan dari API, pagination.
 - **Detail Anime** — sinopsis, genre, studio, daftar episode (cari + urutkan),
   tombol lanjut episode terakhir.
-- **Nonton** — player HTML5 kustom (play/pause, seek, volume, kecepatan,
-  fullscreen, mode teater, prev/next, auto-next, shortcut keyboard, resume
-  posisi), pilihan server & kualitas dari API, dukungan HLS (hls.js) dan
-  embed/iframe bila servernya begitu.
+- **Nonton** — custom player YORUNIME (play/pause, seek, volume,
+  kecepatan, fullscreen, mode teater, prev/next, auto-next, resume
+  posisi, Skip Opening +85 detik di rentang 0–150 detik + tombol S +
+  auto-skip opsional di Profile), server custom didahulukan, embed
+  hanya cadangan, dukungan HLS (hls.js).
 - **Komik** — trending, tab Semua/Manga/Manhwa/Manhua/Hot/Populer/Rekomendasi,
   pencarian, pagination.
 - **Detail Komik** — metadata, sinopsis, daftar chapter (cari/lompat nomor,

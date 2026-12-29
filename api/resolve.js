@@ -1,0 +1,254 @@
+// Resolver server embed Sanka Vollerei -> file MP4/HLS untuk custom player.
+// Bukan open proxy: URL embed hanya dari host yang benar-benar muncul di
+// respons API episode (blogger/GDrive, Mp4upload, VidHide, Uranus, HD Pahe),
+// dan yang dialirkan hanya file media hasil ekstraksi halaman embed itu
+// dalam satu invokasi (pola yang sama dengan proxy putar sebelumnya,
+// supaya token/IP upstream konsisten).
+export const config = { maxDuration: 60 };
+
+const EMBED_HOSTS = [
+  'blogger.com',
+  'mp4upload.com',
+  'minochinos.com',
+  'callistanise.com',
+  'novaplayer.top',
+  'short.icu',
+];
+
+const UA = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Mobile Safari/537.36';
+
+function hostAllowed(hostname, list) {
+  const host = String(hostname || '').toLowerCase();
+  return list.some((h) => host === h || host.endsWith(`.${h}`));
+}
+
+function isPublicHttps(url) {
+  if (!url || url.protocol !== 'https:') return false;
+  const host = url.hostname.toLowerCase();
+  if (host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')) return false;
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(host) || host.includes(':')) return false;
+  return host.includes('.');
+}
+
+function decodeHtml(text) {
+  return String(text || '')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&amp;/g, '&')
+    .replace(/\\\//g, '/')
+    .replace(/\\u([0-9a-fA-F]{4})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+}
+
+function extractMedia(html, embedUrl) {
+  const text = decodeHtml(html);
+  const found = [];
+  const push = (raw, score) => {
+    if (!raw) return;
+    try {
+      const url = new URL(raw, embedUrl);
+      if (!isPublicHttps(url)) return;
+      if (!/\.(mp4|m3u8)(\?|$)/i.test(url.href) && !url.hostname.endsWith('googlevideo.com')) return;
+      if (!found.some((f) => f.url.href === url.href)) found.push({ url, score });
+    } catch { /* abaikan kandidat rusak */ }
+  };
+
+  // Blogger/GDrive: beberapa itag googlevideo; 22 (720p) duluan, lalu 18.
+  for (const m of text.matchAll(/https:\/\/[^\s"'<>]+googlevideo\.com\/videoplayback[^\s"'<>]*/g)) {
+    const raw = m[0].replace(/["\],]+$/, '');
+    let score = 30;
+    try {
+      const itag = new URL(raw).searchParams.get('itag');
+      if (itag === '22') score = 10;
+      else if (itag === '18') score = 20;
+    } catch { /* abaikan */ }
+    push(raw, score);
+  }
+  // Pola player umum (VidHide/Uranus/dll): file:/source:/src= m3u8/mp4.
+  for (const m of text.matchAll(/(?:file|source|src)\s*[:=]\s*["']([^"']+\.(?:m3u8|mp4)[^"']*)["']/gi)) {
+    push(m[1], /\.m3u8/i.test(m[1]) ? 15 : 25);
+  }
+  for (const m of text.matchAll(/https?:\/\/[^\s"'<>\\]+\.(?:m3u8|mp4)(?:\?[^\s"'<>\\]*)?/gi)) {
+    push(m[0].replace(/["\],]+$/, ''), /\.m3u8/i.test(m[0]) ? 16 : 26);
+  }
+  return found.sort((a, b) => a.score - b.score).map((f) => f.url);
+}
+
+async function fetchWithTimeout(url, options = {}, ms = 20000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), ms);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal, redirect: 'follow' });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function cookieHeader(res) {
+  try {
+    const cookies = typeof res.headers.getSetCookie === 'function' ? res.headers.getSetCookie() : [];
+    return cookies.map((c) => c.split(';')[0]).filter(Boolean).join('; ');
+  } catch {
+    return '';
+  }
+}
+
+async function pipeMedia(req, res, mediaUrl, { referer, cookie } = {}) {
+  const attempts = [
+    { Referer: referer, ...(cookie ? { Cookie: cookie } : {}) },
+    {},
+  ];
+  let lastStatus = 502;
+  for (const extra of attempts) {
+    let upstream;
+    try {
+      upstream = await fetchWithTimeout(mediaUrl, {
+        method: req.method === 'HEAD' ? 'HEAD' : 'GET',
+        headers: {
+          'User-Agent': UA,
+          Accept: '*/*',
+          ...(req.headers.range ? { Range: req.headers.range } : {}),
+          ...extra,
+        },
+      }, 15000);
+    } catch {
+      lastStatus = 502;
+      continue;
+    }
+    lastStatus = upstream.status;
+    const type = upstream.headers.get('content-type') || '';
+    const isPlaylist = /\.m3u8(\?|$)/i.test(mediaUrl.href) || /mpegurl/i.test(type);
+    if (!(upstream.status === 200 || upstream.status === 206) || (!isPlaylist && !/video\/|application\/octet-stream/i.test(type))) {
+      try { await upstream.body?.cancel(); } catch { /* abaikan */ }
+      continue;
+    }
+
+    if (isPlaylist && req.method !== 'HEAD') {
+      const playlist = await upstream.text();
+      const rewritten = playlist.split('\n').map((line) => {
+        const trimmed = line.trim();
+        if (!trimmed) return line;
+        const rewrite = (raw) => {
+          try {
+            const abs = new URL(raw, mediaUrl);
+            if (!isPublicHttps(abs)) return raw;
+            const params = new URLSearchParams({
+              media: abs.href,
+              hlsHost: mediaUrl.hostname,
+              ref: new URL(referer).origin + '/',
+            });
+            return `/api/resolve?${params.toString()}`;
+          } catch { return raw; }
+        };
+        if (trimmed.startsWith('#')) {
+          return line.replace(/URI="([^"]+)"/g, (_, uri) => `URI="${rewrite(uri)}"`);
+        }
+        return rewrite(trimmed);
+      }).join('\n');
+      res.status(200);
+      res.setHeader('Content-Type', 'application/vnd.apple.mpegurl');
+      res.setHeader('Cache-Control', 'no-store');
+      res.send(rewritten);
+      return true;
+    }
+
+    res.status(upstream.status);
+    for (const h of ['content-type', 'content-length', 'content-range', 'accept-ranges', 'etag']) {
+      const v = upstream.headers.get(h);
+      if (v) res.setHeader(h, v);
+    }
+    if (!res.getHeader('content-type')) res.setHeader('Content-Type', 'video/mp4');
+    res.setHeader('Cache-Control', 'no-store');
+    if (req.method === 'HEAD' || !upstream.body) { res.end(); return true; }
+    const reader = upstream.body.getReader();
+    req.on('close', () => reader.cancel().catch(() => {}));
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!res.write(Buffer.from(value))) {
+        await new Promise((resolve) => res.once('drain', resolve));
+      }
+    }
+    res.end();
+    return true;
+  }
+  return { ok: false, status: lastStatus };
+}
+
+export default async function handler(req, res) {
+  if (!['GET', 'HEAD'].includes(req.method)) {
+    res.status(405).send('Metode tidak didukung.');
+    return;
+  }
+  const debug = req.query.debug === '1';
+
+  // Segmen HLS hasil rewrite playlist: hanya host yang sama dengan
+  // playlist asalnya, hanya ekstensi segmen/playlist/key.
+  if (req.query.media) {
+    let media;
+    try { media = new URL(String(req.query.media)); } catch { res.status(400).send('URL media tidak valid.'); return; }
+    const hlsHost = String(req.query.hlsHost || '').toLowerCase();
+    if (!isPublicHttps(media) || media.hostname.toLowerCase() !== hlsHost
+      || !/\.(m3u8|ts|m4s|mp4|key|aac)(\?|$)/i.test(media.href)) {
+      res.status(400).send('URL media tidak diizinkan.');
+      return;
+    }
+    const referer = /^https:\/\/[a-z0-9.-]+\/$/i.test(String(req.query.ref || ''))
+      ? String(req.query.ref) : 'https://www.sankavollerei.web.id/';
+    const result = await pipeMedia(req, res, media, { referer });
+    if (result !== true) res.status(502).send('Segmen video belum bisa dimuat.');
+    return;
+  }
+
+  let embed;
+  try { embed = new URL(String(req.query.url || '')); } catch { res.status(400).send('URL server tidak valid.'); return; }
+  if (!isPublicHttps(embed) || !hostAllowed(embed.hostname, EMBED_HOSTS)) {
+    res.status(400).send('Server ini tidak didukung custom player.');
+    return;
+  }
+
+  let page;
+  try {
+    page = await fetchWithTimeout(embed, {
+      headers: {
+        'User-Agent': UA,
+        Accept: 'text/html,application/xhtml+xml',
+        'Accept-Language': 'id-ID,id;q=0.9,en;q=0.8',
+        Referer: 'https://v10.animekompi.sbs/',
+      },
+    }, 20000);
+  } catch {
+    if (debug) { res.status(200).json({ ok: false, stage: 'embed-fetch', status: 0 }); return; }
+    res.status(502).send('Server videonya lagi nggak bisa dihubungi. Coba server lain ya.');
+    return;
+  }
+  if (!page.ok) {
+    if (debug) { res.status(200).json({ ok: false, stage: 'embed-fetch', status: page.status }); return; }
+    res.status(502).send('Server videonya lagi nggak bisa dihubungi. Coba server lain ya.');
+    return;
+  }
+  const html = await page.text();
+  const candidates = extractMedia(html, page.url || embed.href);
+  if (debug) {
+    res.status(200).json({
+      ok: candidates.length > 0,
+      stage: 'extract',
+      embedHost: embed.hostname,
+      candidates: candidates.map((u) => ({
+        host: u.hostname,
+        kind: /\.m3u8(\?|$)/i.test(u.href) ? 'hls' : 'mp4',
+        itag: u.searchParams.get('itag') || undefined,
+      })),
+    });
+    return;
+  }
+  if (!candidates.length) {
+    res.status(502).send('File video di server ini belum ketemu. Coba server lain ya.');
+    return;
+  }
+  const cookie = cookieHeader(page);
+  for (const candidate of candidates.slice(0, 3)) {
+    const result = await pipeMedia(req, res, candidate, { referer: page.url || embed.href, cookie });
+    if (result === true) return;
+  }
+  res.status(502).send('Videonyanya belum bisa diputar dari server ini. Coba server lain ya.');
+}
