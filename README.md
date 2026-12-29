@@ -2,10 +2,9 @@
 
 Platform streaming anime + baca manga, manhwa, dan manhua dalam satu aplikasi.
 Dibangun dengan React + Vite + Tailwind CSS + Framer Motion + Lucide + React Router.
-Tanpa backend dan tanpa database — semua data dari API publik HaidarPlay,
-bookmark & riwayat tersimpan lokal di browser (localStorage). Satu-satunya
-pengecualian: proxy same-origin berupa rewrite Vercel (lihat "Proxy
-Same-Origin" di bawah), tanpa server/database sendiri.
+Tanpa backend dan tanpa database — semua data dari API publik
+Sanka Vollerei, bookmark & riwayat tersimpan lokal di browser
+(localStorage).
 
 ## Cara Menjalankan
 
@@ -51,54 +50,32 @@ Judul tab browser ada di `index.html` (`<title>`).
 
 ## Sumber Data (API)
 
-Satu-satunya sumber data: **HaidarPlay** — `https://anime.haidarxd.my.id`
+Satu-satunya sumber data: **Sanka Vollerei** —
+`https://www.sankavollerei.web.id` (anime dari Animekompi di
+`/anime/animekompi/...`, komik dari BacaKomik di `/comic/bacakomik/...`).
 
-- Tanpa API key.
-- Batas **100 request/menit**. Aplikasi menjaga ini dengan cache sesi,
-  dedupe request yang sama, debounce pencarian (450 ms), dan pagination —
-  katalog tidak pernah dimuat sekaligus.
-- Endpoint yang dipakai: anime `home`, `schedule`, `explore`, `genres`,
-  `studios`, `years`, `types`, `search`, `genre/:id`, `studio`, `year/:year`,
-  `type/:type`, `detail/:id`, `episodes/:id`, `stream/:episodeId`; komik
-  `home`, `list`, `latest(/manga|/manhwa|/manhua)`, `hot`, `popular`,
-  `rekomendasi`, `search`, `detail/:id`, `chapters/:id`, `read/:id/:chapter`.
-- Semua request terpusat di `src/services/api.js` (fetch + cache + normalisasi).
-- URL stream video punya masa berlaku dan terkunci IP, jadi tidak di-cache lama.
-
-### Proxy Same-Origin (API + Stream)
-
-Token video dari API terkunci ke IP yang meminta JSON stream
-(`stream_policy.lock_mode: "ip"`). Kalau JSON diambil lewat proxy CORS
-publik, token terikat IP proxy itu dan video ditolak dari browser pengguna;
-fetch langsung dari browser juga bisa gagal karena CORS/jaringan. Karena itu
-aplikasi memakai proxy same-origin berupa **rewrite Vercel** di
-`vercel.json` (bukan backend/database sendiri):
-
-- `/api-proxy/*` → `https://anime.haidarxd.my.id/api/*`
-- `/stream-proxy/*` → `https://anime.haidarxd.my.id/stream/*`
-
-Byte video diputar lewat **Vercel Function `api/play.js`**
-(`/api/play?episode=<id>&quality=<360p|480p|720p|1080p>`): dalam SATU
-invokasi function mengambil JSON stream lalu mem-pipe byte videonya
-(Range diteruskan, `raw_url` jadi cadangan di invokasi yang sama).
-Ini satu-satunya jalur deterministik — bukti live menunjukkan JSON direct
-→ video direct maupun rewrite same-origin tetap `STREAM_IP_MISMATCH`,
-karena IP pengikat token harus sama persis dengan IP pengambil byte.
-Function bukan open proxy (episode numerik, kualitas dari daftar tetap,
-upstream hanya API untuk episode itu) dan video tidak di-cache.
-
-Catatan batas Vercel Hobby: function dibatasi durasi (di sini
-`maxDuration` 60 detik per request Range) dan bandwidth akun; menonton
-lama = banyak request Range + bandwidth keluar sebesar ukuran video.
-Untuk pemakaian ramai, pertimbangkan plan berbayar atau sumber stream
-yang tidak mengunci IP. Katalog tetap lewat `/api-proxy` dengan fallback
-fetch langsung lalu proxy CORS publik untuk GET JSON publik saja.
-Jalur aktif bisa dilihat di **Profile → Info API & Koneksi**.
-
-Cara mematikan proxy: set `VITE_API_BASE_URL` (lihat `.env.example`) —
-aplikasi akan fetch langsung ke host tersebut dan stream mungkin gagal
-karena kunci IP di atas. Menghapus dua rewrite proxy di `vercel.json`
-juga mematikannya di sisi hosting.
+- Tanpa API key, CORS terbuka, fetch langsung dari frontend.
+- Rate limit ketat: **anime 30 request/menit, komik 45 request/menit**,
+  pelanggaran berulang bisa ban permanen. Aplikasi menjaga ini dengan
+  cache stale-while-revalidate persisten, dedupe request, debounce
+  pencarian (450 ms), detail dipakai bersama antar halaman, dan
+  pagination — katalog tidak pernah dimuat sekaligus.
+- Endpoint anime yang dipakai: `home`, `schedule`, `filterlist`
+  (genre/studio/musim/status/tipe/order), `search`, `genre/:slug`,
+  `studio/:slug`, `season/:season-year`, `filter?year=`, `type/:type`,
+  `order/:order`, `detail/:slug`, `episode/:slug`.
+- Endpoint komik yang dipakai: `latest`, `populer`, `recomen`, `top`,
+  `only/:type`, `search/:query`, `detail/:slug`, `chapter/:slug`.
+- ID internal adalah slug. Stream episode berupa server embed
+  (iframe) dan/atau sumber direct MP4/HLS bila API menyediakannya;
+  sumber direct diputar custom player, embed jadi pilihan server.
+  Link download episode ditampilkan bila API menyediakannya.
+- Semua request terpusat di `src/services/api.js` (fetch + cache +
+  normalisasi). Ganti base URL lewat `VITE_API_BASE_URL`
+  (lihat `.env.example`).
+- Bookmark/riwayat dari sumber data lama (ID numerik) tidak
+  kompatibel dengan slug Sanka; item lama tetap tampil di koleksi,
+  tetapi detailnya bisa error natural.
 
 ## Fitur
 

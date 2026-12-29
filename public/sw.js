@@ -1,13 +1,12 @@
 /* YORUNIME service worker — kunjungan ulang terasa instan.
  * - Gambar weserv: cache-first (poster yang pernah tampil langsung muncul).
  * - Aset ber-hash Vite + font: cache-first.
- * - API JSON (same-origin /api-proxy maupun host API langsung):
- *   stale-while-revalidate (katalog instan, refresh di belakang).
+ * - API JSON Sanka Vollerei: stale-while-revalidate (katalog instan,
+ *   refresh di belakang; hemat rate limit anime 30 & komik 45/menit).
  * - Navigasi: network-first, fallback shell cache saat offline.
- * Stream video (/stream-proxy/, /stream/, endpoint stream) tidak pernah
- * di-cache — token terkunci IP dan kedaluwarsa.
+ * Video embed/direct dari server pihak ketiga tidak di-cache.
  */
-const VERSION = 'v10';
+const VERSION = 'v11-sanka';
 const IMG_CACHE = `yorunime-img-${VERSION}`;
 const ASSET_CACHE = `yorunime-assets-${VERSION}`;
 const API_CACHE = `yorunime-api-${VERSION}`;
@@ -73,11 +72,8 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(cacheFirst(request, IMG_CACHE, MAX_IMG_ENTRIES, true).catch(() => fetch(request)));
     return;
   }
-  if (url.hostname === 'anime.haidarxd.my.id') {
-    if (url.pathname.startsWith('/stream/') || url.pathname.startsWith('/api/anime/stream/')) return;
-    if (url.pathname.startsWith('/api/')) {
-      event.respondWith(staleWhileRevalidate(request, API_CACHE));
-    }
+  if (url.hostname === 'www.sankavollerei.web.id') {
+    event.respondWith(staleWhileRevalidate(request, API_CACHE));
     return;
   }
   if (url.hostname === 'fonts.googleapis.com' || url.hostname === 'fonts.gstatic.com') {
@@ -85,17 +81,6 @@ self.addEventListener('fetch', (event) => {
     return;
   }
   if (url.origin === self.location.origin) {
-    // Video lewat proxy same-origin/function: jangan pernah di-cache.
-    if (url.pathname.startsWith('/stream-proxy/') || url.pathname === '/api/play') return;
-    if (url.pathname === '/api/image' || url.pathname === '/api/poster') {
-      event.respondWith(cacheFirst(request, IMG_CACHE, MAX_IMG_ENTRIES, true).catch(() => fetch(request)));
-      return;
-    }
-    if (url.pathname.startsWith('/api-proxy/')) {
-      if (url.pathname.startsWith('/api-proxy/anime/stream/')) return;
-      event.respondWith(staleWhileRevalidate(request, API_CACHE));
-      return;
-    }
     if (request.mode === 'navigate') {
       event.respondWith(
         fetch(request)

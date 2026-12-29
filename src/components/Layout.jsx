@@ -97,7 +97,7 @@ export default function Layout() {
         </div>
         {!immersive && (
           <footer className="mt-16 border-t border-white/[0.06] pt-6 text-center text-xs text-zinc-600">
-            {APP_NAME} — data dari API HaidarPlay. Bookmark & riwayat tersimpan lokal di perangkat lo.
+            {APP_NAME} — data dari API Sanka Vollerei. Bookmark & riwayat tersimpan lokal di perangkat lo.
           </footer>
         )}
       </main>

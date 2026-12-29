@@ -28,15 +28,6 @@
       "source": "/index.html"
     },
     {
-      "headers": [
-        {
-          "key": "Cache-Control",
-          "value": "no-store"
-        }
-      ],
-      "source": "/stream-proxy/(.*)"
-    },
-    {
       "source": "/",
       "headers": [
         {
@@ -47,14 +38,6 @@
     }
   ],
   "rewrites": [
-    {
-      "destination": "https://anime.haidarxd.my.id/api/:path*",
-      "source": "/api-proxy/:path*"
-    },
-    {
-      "destination": "https://anime.haidarxd.my.id/stream/:path*",
-      "source": "/stream-proxy/:path*"
-    },
     {
       "destination": "/index.html",
       "source": "/(.*)"

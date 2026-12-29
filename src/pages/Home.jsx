@@ -22,6 +22,12 @@ const ANIME_SECTION_TITLES = {
   latest: 'Anime Terbaru',
   terbaru: 'Anime Terbaru',
   movie: 'Movie Pilihan',
+  latestEpisodes: 'Episode Baru Rilis',
+  trendingToday: 'Lagi Trending',
+  featured: 'Pilihan Buat Lo',
+  popularWeekly: 'Populer Minggu Ini',
+  movies: 'Movie Pilihan',
+  popularAllTime: 'Paling Populer',
 };
 const COMIC_SECTION_TITLES = {
   trending: 'Komik Lagi Trending',
@@ -57,7 +63,7 @@ function ContinueRows() {
                 <Link key={`${h.animeId}-${h.episodeId}`} to={`/nonton/${h.animeId}/${h.episodeId}`}
                   className="group w-[220px] shrink-0 snap-start sm:w-[260px]">
                   <div className="relative overflow-hidden rounded-2xl border border-white/[0.06] bg-panel lg:shadow-card">
-                    <PosterImage src={[h.cover, h.poster]} poster={{ type: 'anime', id: h.animeId, variant: 'cover' }} alt={h.title} width={640} className="aspect-video w-full object-cover lg:transition lg:duration-500 lg:group-hover:scale-105" />
+                    <PosterImage src={[h.cover, h.poster]} alt={h.title} width={640} className="aspect-video w-full object-cover lg:transition lg:duration-500 lg:group-hover:scale-105" />
                     <div className="absolute inset-0 bg-gradient-to-t from-black/85 to-transparent" />
                     <span className="absolute bottom-3 left-3 flex h-10 w-10 items-center justify-center rounded-full bg-violet2 text-white shadow-glow transition group-hover:scale-110">
                       <Play className="ml-0.5 h-5 w-5 fill-current" />
@@ -87,7 +93,7 @@ function ContinueRows() {
               <Link key={`${h.comicId}-${h.chapterId}`} to={`/baca/${h.comicId}/${h.chapterId}`}
                 className="group w-[132px] shrink-0 snap-start sm:w-[156px]">
                 <div className="relative overflow-hidden rounded-2xl border border-white/[0.06] bg-panel lg:shadow-card">
-                  <PosterImage src={[h.poster, h.cover]} poster={{ type: 'comic', id: h.comicId }} alt={h.title} className="aspect-[2/3] w-full object-cover lg:transition lg:duration-500 lg:group-hover:scale-105" />
+                  <PosterImage src={[h.poster, h.cover]} alt={h.title} className="aspect-[2/3] w-full object-cover lg:transition lg:duration-500 lg:group-hover:scale-105" />
                   <div className="absolute inset-0 bg-gradient-to-t from-black/85 to-transparent" />
                   <span className="absolute bottom-2 left-2 rounded-full bg-violet2/90 px-2 py-0.5 text-[11px] font-bold">
                     {h.chapterName}

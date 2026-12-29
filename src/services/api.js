@@ -1,33 +1,34 @@
-import { API_BASE_URL, API_HOST, API_PROXY_BASE, STREAM_PROXY_BASE, USE_SAME_ORIGIN_PROXY } from '../config';
+import { API_BASE_URL } from '../config';
 import { cleanText } from '../utils/format';
 
 /**
- * API service terpusat — satu-satunya sumber data: HaidarPlay
- * (https://anime.haidarxd.my.id), tanpa API key, batas 100 request/menit.
+ * API service terpusat — satu-satunya sumber data: Sanka Vollerei
+ * (https://www.sankavollerei.web.id), tanpa API key, CORS terbuka.
+ * Anime dari Animekompi (/anime/animekompi/...), komik dari BacaKomik
+ * (/comic/bacakomik/...).
  *
- * Katalog: DIRECT dari browser jalur utama (token poster diduga terikat
- * IP peminta JSON katalog, seperti token stream), same-origin cadangan
- * paralel tertunda 1,5 dtk, lalu proxy CORS publik.
- * Stream: JSON wajib DIRECT dari browser pengguna dulu (retry sekali) —
- * token video terkunci IP peminta JSON (stream_policy.lock_mode="ip"),
- * dan bukti live menunjukkan egress IP Vercel untuk JSON != egress untuk
- * video, jadi same-origin menghasilkan STREAM_IP_MISMATCH. Same-origin
- * hanya cadangan bila direct gagal (mis. CORS), dan hanya pada jalur itu
- * URL video ditulis ulang ke /stream-proxy. Proxy CORS publik dilarang
- * untuk stream (token terikat IP proxy).
+ * Rate limit ketat: anime 30 request/menit, komik 45 request/menit,
+ * pelanggaran berulang bisa ban permanen. Karena itu:
+ * - cache stale-while-revalidate persisten (kunjungan ulang instan),
+ * - dedupe request yang sama yang sedang berjalan,
+ * - detail komik/anime dipakai bersama antar halaman (satu request),
+ * - retry hanya sekali untuk kegagalan jaringan/5xx, tidak untuk 429/4xx,
+ * - pencarian di-debounce di UI (450 ms).
+ *
+ * ID internal = slug (anime, episode, komik, chapter). Bookmark/riwayat
+ * lama dari API sebelumnya (ID numerik) tidak kompatibel: halaman detail
+ * akan menampilkan error natural, tidak crash.
  */
 
 const PROXIES = [
   { name: 'Proxy (corsproxy.link)', wrap: (u) => `https://corsproxy.link/?url=${encodeURIComponent(u)}` },
   { name: 'Proxy (AllOrigins)', wrap: (u) => `https://api.allorigins.win/raw?url=${encodeURIComponent(u)}` },
-  { name: 'Proxy (corsproxy.io)', wrap: (u) => `https://corsproxy.io/?url=${encodeURIComponent(u)}` },
 ];
 
-let activeRoute = USE_SAME_ORIGIN_PROXY ? 'same' : 'direct'; // 'same' | 'direct' | index proxy
+let activeRoute = 'direct';
 const routeListeners = new Set();
 
 export function getActiveRouteLabel() {
-  if (activeRoute === 'same') return 'Proxy same-origin';
   return activeRoute === 'direct' ? 'Langsung' : PROXIES[activeRoute]?.name || 'Langsung';
 }
 export function onRouteChange(fn) {
@@ -39,29 +40,22 @@ function setRoute(route) {
     activeRoute = route;
     routeListeners.forEach((fn) => fn(getActiveRouteLabel()));
   }
-  // SafeImage membaca ini: urutan jalur poster mengikuti jalur JSON
-  // katalog (direct JSON -> poster direct duluan; same-origin -> weserv).
-  if (route === 'direct' || route === 'same') {
-    try { localStorage.setItem('yorunime-catalog-route', route); } catch { /* abaikan */ }
-  }
 }
 
-/* ---------- Cache stale-while-revalidate (memori + persisten) ----------
- * Kunjungan ulang render seketika dari cache persisten (hasil normalisasi,
- * bukan JSON mentah raksasa), lalu refresh di belakang layar bila basi.
- * Stream video tidak pernah disajikan basi (URL kedaluwarsa + kunci IP).
- */
-const PERSIST_KEY = 'yorunime-api-cache-v2';
+/* ---------- Cache stale-while-revalidate (memori + persisten) ---------- */
+const PERSIST_KEY = 'yorunime-api-cache-sanka-v1';
+const OLD_PERSIST_KEYS = ['yorunime-api-cache-v2', 'yorunime-catalog-route'];
 const MAX_PERSIST_BYTES = 1_400_000;
 const MAX_ENTRY_BYTES = 350_000;
-const memCache = new Map(); // key -> { at, data }
-const inflight = new Map(); // key -> Promise
-const fetchInflight = new Map(); // url -> Promise
+const memCache = new Map();
+const inflight = new Map();
+const fetchInflight = new Map();
 const DEFAULT_TTL = 5 * 60 * 1000;
 const MAX_STALE = 6 * 60 * 60 * 1000;
 
 function loadPersist() {
   try {
+    OLD_PERSIST_KEYS.forEach((k) => localStorage.removeItem(k));
     const raw = localStorage.getItem(PERSIST_KEY);
     const parsed = raw ? JSON.parse(raw) : {};
     return parsed && typeof parsed === 'object' ? parsed : {};
@@ -103,7 +97,7 @@ function refresh(key, producer, persist) {
           persistCache[key] = entry;
           savePersist();
         }
-      } catch { /* data tidak bisa diserialisasi: lewati */ }
+      } catch { /* lewati */ }
     }
     return data;
   })();
@@ -116,7 +110,7 @@ function swr(key, ttl, producer, { persist = true, maxStale = MAX_STALE } = {}) 
   const hit = memCache.get(key) || (persistCache[key] ? { at: persistCache[key].at, data: persistCache[key].data } : null);
   if (hit && Date.now() - hit.at < maxStale) {
     memCache.set(key, hit);
-    if (Date.now() - hit.at >= ttl) refresh(key, producer, persist);
+    if (Date.now() - hit.at >= ttl) refresh(key, producer, persist).catch(() => {});
     return Promise.resolve(hit.data);
   }
   return refresh(key, producer, persist);
@@ -138,89 +132,36 @@ async function fetchJson(target, timeout) {
   }
 }
 
-/** URL same-origin untuk path API (/api/anime/home -> /api-proxy/anime/home). */
-const sameOriginUrl = (path) => `${API_PROXY_BASE}${path.replace(/^\/api(?=\/)/, '')}`;
-
-/**
- * Ambil JSON + jalur yang berhasil. Jalur menentukan cara URL stream
- * ditulis ulang: token terkunci IP peminta JSON, jadi video harus dimuat
- * lewat jalur yang sama dengan JSON-nya.
- */
-async function requestWithRoute(path, { timeout = 12000, streamEndpoint = false, forceRoute = null } = {}) {
+async function request(path, { timeout = 15000 } = {}) {
   const url = `${API_BASE_URL}${path}`;
-  const inflightKey = `${streamEndpoint ? 'stream:' : ''}${forceRoute || ''}:${url}`;
-  if (fetchInflight.has(inflightKey)) return fetchInflight.get(inflightKey);
+  if (fetchInflight.has(url)) return fetchInflight.get(url);
   const promise = (async () => {
-    const same = USE_SAME_ORIGIN_PROXY ? ['same'] : [];
-    const routes = forceRoute
-      ? [forceRoute, forceRoute]
-      : streamEndpoint
-        // Stream: direct dulu (retry sekali) supaya token terikat IP
-        // browser pengguna dan video diputar direct no-referrer dari IP
-        // yang sama. Same-origin hanya cadangan terakhir.
-        ? ['direct', 'direct', ...same]
-        : [...same, 'direct', ...PROXIES.keys()];
     let lastError;
-    // Katalog: same-origin dan direct diadu paralel — yang sehat duluan
-    // menang, tidak menunggu timeout 12 dtk berurutan (akar skeleton
-    // Jelajah tidak pernah terisi di HP).
-    if (!streamEndpoint && !forceRoute && routes.includes('same') && routes.includes('direct')) {
-      try {
-        // Direct duluan; same-origin baru ikut setelah 1,5 dtk bila direct
-        // belum menjawab (CORS/lambat), jadi kecepatan tidak dikorbankan.
-        const attempt = async (route, delay = 0) => {
-          if (delay) await new Promise((r) => setTimeout(r, delay));
-          const target = route === 'same' ? sameOriginUrl(path) : url;
-          const json = await fetchJson(target, Math.min(timeout, 9000));
-          if (json.success === false) throw new Error(json.message || 'Konten belum tersedia');
-          return { json, route };
-        };
-        const winner = await Promise.any([attempt('direct'), attempt('same', 1500)]);
-        setRoute(winner.route);
-        return winner;
-      } catch (err) {
-        lastError = err?.errors?.[0] || err;
-        routes.splice(0, routes.indexOf('direct') + 1);
-      }
-    }
+    // Direct dulu (CORS terbuka). Retry sekali hanya untuk jaringan/5xx;
+    // 429/4xx tidak di-retry demi rate limit. Proxy publik cadangan
+    // terakhir bila jaringan pengguna memblokir host API.
+    const routes = ['direct', 'direct', ...PROXIES.keys()];
     for (let i = 0; i < routes.length; i += 1) {
       const route = routes[i];
       try {
-        const target = route === 'same' ? sameOriginUrl(path)
-          : route === 'direct' ? url
-            : PROXIES[route].wrap(url);
-        const json = await fetchJson(target, route === 'direct' || route === 'same' ? timeout : Math.min(timeout, 8000));
-        if (json.success === false) throw new Error(json.message || 'Konten belum tersedia');
+        const target = route === 'direct' ? url : PROXIES[route].wrap(url);
+        const json = await fetchJson(target, route === 'direct' ? timeout : Math.min(timeout, 9000));
+        if (json && (json.success === false || json.status === 'error')) {
+          throw new Error(json.message || 'Konten belum tersedia');
+        }
         setRoute(route);
-        return { json, route };
+        return json;
       } catch (err) {
         lastError = err;
-        if (route === 'direct' && /^HTTP 4/.test(err.message) && !streamEndpoint) break;
-        if (i < routes.length - 1) await new Promise((r) => setTimeout(r, 700));
+        if (/^HTTP 4/.test(err.message)) break;
+        if (i === 0) await new Promise((r) => setTimeout(r, 700));
       }
     }
     throw lastError || new Error('Koneksi bermasalah');
   })();
-  fetchInflight.set(inflightKey, promise);
-  promise.catch(() => {}).finally(() => fetchInflight.delete(inflightKey));
+  fetchInflight.set(url, promise);
+  promise.catch(() => {}).finally(() => fetchInflight.delete(url));
   return promise;
-}
-
-async function request(path, options) {
-  const { json } = await requestWithRoute(path, options);
-  return json;
-}
-
-/** Tulis ulang URL /stream/<token> host API ke /stream-proxy bila JSON lewat same-origin. */
-function proxifyStreamUrl(rawUrl, route) {
-  if (!rawUrl || route !== 'same') return rawUrl || null;
-  try {
-    const u = new URL(rawUrl);
-    if (u.host === API_HOST && u.pathname.startsWith('/stream/')) {
-      return `${STREAM_PROXY_BASE}${u.pathname.slice('/stream'.length)}${u.search}`;
-    }
-  } catch { /* URL tidak valid: kembalikan apa adanya */ }
-  return rawUrl;
 }
 
 const qs = (params) => {
@@ -232,358 +173,460 @@ const qs = (params) => {
   return s ? `?${s}` : '';
 };
 
+const ANIME = '/anime/animekompi';
+const COMIC = '/comic/bacakomik';
+const enc = encodeURIComponent;
+
 /* ---------------- Normalisasi ---------------- */
 
 const names = (v) => {
   if (!v) return [];
   if (typeof v === 'string') return v.split(',').map((s) => s.trim()).filter(Boolean);
-  if (Array.isArray(v)) return v.map((x) => (typeof x === 'string' ? x : x?.name)).filter(Boolean);
+  if (Array.isArray(v)) return v.map((x) => (typeof x === 'string' ? x : x?.name || x?.title)).filter(Boolean);
   return [];
 };
 
 export function normalizeAnime(raw, { full = false } = {}) {
-  if (!raw || raw.id === undefined) return null;
+  if (!raw) return null;
+  const slug = raw.slug && raw.anime_slug ? raw.anime_slug : raw.slug;
+  if (!slug) return null;
+  const isEpisodeItem = Boolean(raw.anime_slug);
   return {
     kind: 'anime',
-    id: String(raw.id),
-    title: cleanText(raw.title) || 'Tanpa judul',
-    altTitle: cleanText(raw.synonyms || raw.title_alt || ''),
-    poster: raw.poster_raw || raw.image_poster_raw || raw.raw_url || raw.image_poster || raw.poster || raw.image || raw.thumbnail || null,
-    cover: raw.cover_raw || raw.image_cover_raw || raw.image_cover || raw.cover || raw.image_poster || raw.image || null,
-    type: raw.type || null,
+    id: String(slug),
+    title: cleanText(raw.anime_title || raw.title) || 'Tanpa judul',
+    altTitle: cleanText(raw.alt_title || raw.alter_title || raw.altTitles || ''),
+    poster: raw.poster || raw.image || raw.cover || null,
+    cover: raw.banner || raw.cover || raw.image || raw.poster || null,
+    type: raw.anime_type || raw.type || null,
     year: raw.year || null,
     day: raw.day || null,
-    status: raw.status || null,
-    genres: names(raw.genre),
+    status: raw.anime_status || raw.status || null,
+    genres: names(raw.genres),
     studio: typeof raw.studio === 'string' ? raw.studio : raw.studio?.name || null,
-    views: raw.views ?? raw.views_raw ?? null,
-    favorites: raw.favorites ?? raw.favorites_raw ?? null,
+    views: raw.views ?? null,
+    favorites: null,
+    rating: raw.rating ?? null,
     synopsis: full ? cleanText(raw.synopsis || '') : cleanText(raw.synopsis || '').slice(0, 320),
-    latestEpisode: raw.latest_episode || null,
-    airedStart: raw.aired_start || null,
-    airedEnd: raw.aired_end || null,
+    latestEpisode: isEpisodeItem && raw.episode ? `Episode ${raw.episode}` : (raw.episode && !isEpisodeItem ? null : null),
+    latestEpisodeSlug: isEpisodeItem ? raw.slug : null,
+    airedStart: null,
+    airedEnd: null,
     scheduleTime: raw.time || null,
-    keyTime: raw.key_time || raw.key_time_update || null,
+    keyTime: raw.released_at || raw.time || null,
   };
 }
 
 export function normalizeEpisode(raw) {
-  if (!raw || raw.id === undefined) return null;
+  if (!raw || !raw.slug) return null;
+  const num = raw.num ?? raw.number ?? raw.episode ?? null;
   return {
-    id: String(raw.id),
-    index: raw.index !== undefined ? String(raw.index) : null,
-    title: cleanText(raw.title) || (raw.index ? `Episode ${raw.index}` : 'Episode'),
+    id: String(raw.slug),
+    index: num !== null && num !== undefined ? String(num) : null,
+    title: cleanText(raw.title) || (num ? `Episode ${num}` : 'Episode'),
     views: raw.views ?? null,
-    date: raw.key_time || null,
-    isNew: String(raw.is_new) === '1',
+    date: raw.date ? String(raw.date).slice(0, 10) : null,
+    isNew: false,
     image: raw.image || null,
-    animeId: raw.id_movie ? String(raw.id_movie) : null,
+    animeId: raw.anime_slug || raw.detail_slug || null,
   };
 }
 
+const chapterNumberFrom = (text) => {
+  const m = String(text || '').match(/chapter[- ]?(\d+(?:\.\d+)?)/i) || String(text || '').match(/Ch\.?\s*(\d+(?:\.\d+)?)/i);
+  return m ? m[1] : null;
+};
+
 export function normalizeComic(raw, { full = false } = {}) {
-  if (!raw || raw.id === undefined) return null;
-  const latest = Array.isArray(raw.latest_chapter) ? raw.latest_chapter[0] : raw.latest_chapter;
-  const first = Array.isArray(raw.first_chapter) ? raw.first_chapter[0] : raw.first_chapter;
+  if (!raw || !raw.slug) return null;
+  const latestNum = chapterNumberFrom(raw.chapter);
   return {
     kind: 'comic',
-    id: String(raw.id),
+    id: String(raw.slug),
     title: cleanText(raw.title) || 'Tanpa judul',
-    altTitle: cleanText(raw.title_alt || ''),
-    score: raw.score && raw.score !== '-' ? String(raw.score) : null,
-    date: raw.date && raw.date !== '-' ? raw.date : null,
-    updateDate: raw.update_date || null,
+    altTitle: cleanText(raw.otherTitle || ''),
+    score: raw.rating && raw.rating !== '-' ? String(raw.rating) : null,
+    date: raw.date || null,
+    updateDate: raw.date || null,
     author: cleanText(raw.author || ''),
     artist: cleanText(raw.artist || ''),
-    views: raw.total_views ?? null,
-    poster: raw.thumbnail_raw || raw.poster_raw || raw.raw_url || raw.thumbnail || raw.cover || raw.image || null,
-    cover: raw.cover_raw || raw.cover || raw.thumbnail || raw.image || null,
-    synopsis: (full ? cleanText(raw.synopsis || (Array.isArray(raw.summary) ? raw.summary.join(' ') : raw.summary) || '') : cleanText(raw.synopsis || (Array.isArray(raw.summary) ? raw.summary.join(' ') : raw.summary) || '').slice(0, 320)),
-    genres: names(raw.genre?.length ? raw.genre : raw.genreutama),
-    status: names(raw.statusmanga || raw.status)[0] || null,
-    type: names(raw.tipe || raw.type)[0] || null,
-    tags: names(raw.other),
-    latestChapter: latest
-      ? { id: String(latest.id), name: latest.name || `Chapter ${latest.number ?? ''}`.trim(), number: latest.number ?? null }
+    views: null,
+    poster: raw.cover || raw.thumbnail || raw.image || null,
+    cover: raw.cover || raw.thumbnail || raw.image || null,
+    synopsis: full ? cleanText(raw.synopsis || '') : cleanText(raw.synopsis || '').slice(0, 320),
+    genres: names(raw.genres?.length ? raw.genres : raw.genre),
+    status: raw.status || null,
+    type: raw.type ? String(raw.type).toLowerCase() : null,
+    tags: [],
+    latestChapter: latestNum
+      ? { id: null, name: `Chapter ${latestNum}`, number: latestNum }
       : null,
-    firstChapter: first
-      ? { id: String(first.id), name: first.name || `Chapter ${first.number ?? ''}`.trim(), number: first.number ?? null }
-      : null,
+    firstChapter: null,
   };
 }
 
 export function normalizeChapter(raw) {
-  if (!raw || raw.id === undefined) return null;
+  if (!raw || !raw.slug) return null;
+  const number = chapterNumberFrom(raw.slug) || chapterNumberFrom(raw.title);
   return {
-    id: String(raw.id),
-    slug: raw.slug || null,
-    name: cleanText(raw.name || raw.title) || (raw.number ? `Chapter ${raw.number}` : 'Chapter'),
-    number: raw.number !== undefined ? String(raw.number) : null,
+    id: String(raw.slug),
+    slug: String(raw.slug),
+    name: cleanText(raw.title) || (number ? `Chapter ${number}` : 'Chapter'),
+    number: number ? String(number) : null,
     date: raw.date || null,
   };
 }
 
-/** Ambil daftar item dari berbagai bentuk respons API secara defensif. */
 function extractList(data) {
   if (Array.isArray(data)) return data;
   if (!data || typeof data !== 'object') return [];
-  for (const key of ['series', 'data', 'results', 'items', 'list', 'anime', 'komik', 'comics', 'chapters', 'episodes']) {
+  for (const key of ['komikList', 'data', 'results', 'items', 'list']) {
     if (Array.isArray(data[key])) return data[key];
   }
   return [];
 }
 
 const mapList = (data, fn) => extractList(data).map(fn).filter(Boolean);
+const dedupeById = (items) => {
+  const seen = new Set();
+  return items.filter((i) => !seen.has(i.id) && seen.add(i.id));
+};
 
-/** Section berbentuk { key: {title, more, data:[]} } atau { key: [...] }. */
-function extractSections(data, normalize) {
-  if (!data || typeof data !== 'object' || Array.isArray(data)) return [];
-  const sections = [];
-  for (const [key, value] of Object.entries(data)) {
-    if (Array.isArray(value)) {
-      const items = value.slice(0, 24).map(normalize).filter(Boolean);
-      if (items.length) sections.push({ key, title: null, items });
-    } else if (value && typeof value === 'object' && Array.isArray(value.data)) {
-      const items = value.data.slice(0, 24).map(normalize).filter(Boolean);
-      if (items.length) sections.push({ key, title: value.title || null, items });
-    }
-  }
-  return sections;
-}
+/* ---------- Data bersama (satu request untuk banyak halaman) ---------- */
+
+const filterListRaw = () => swr('animeFilterList', MAX_STALE, async () => {
+  const json = await request(`${ANIME}/filterlist`);
+  return json.data || {};
+});
+
+const animeDetailRaw = (slug) => swr(cacheKey('animeDetailRaw', slug), 10 * 60 * 1000, async () => {
+  const json = await request(`${ANIME}/detail/${enc(slug)}`);
+  return json.data || {};
+});
+
+const comicDetailRaw = (slug) => swr(cacheKey('comicDetailRaw', slug), 30 * 60 * 1000, async () => {
+  const json = await request(`${COMIC}/detail/${enc(slug)}`, { timeout: 30000 });
+  return json.detail || {};
+});
 
 /* ---------------- Endpoint Anime ---------------- */
 
 const producers = {
   async animeHome() {
-    const json = await request('/api/anime/home');
+    const json = await request(`${ANIME}/home?page=1`);
     const data = json.data || {};
-    return {
-      day: data.day || null,
-      banners: Array.isArray(data.banner) ? data.banner.filter((b) => b?.image) : [],
-      sections: extractSections(data, normalizeAnime).filter((s) => s.key !== 'banner'),
-    };
+    const defs = [
+      ['latestEpisodes', 'Episode Baru Rilis'],
+      ['trendingToday', 'Lagi Trending'],
+      ['featured', 'Pilihan Buat Lo'],
+      ['popularWeekly', 'Populer Minggu Ini'],
+      ['ongoing', 'Lagi Ongoing'],
+      ['movies', 'Movie Pilihan'],
+      ['completed', 'Udah Tamat, Maraton Yuk'],
+      ['popularAllTime', 'Paling Populer'],
+    ];
+    const sections = defs
+      .map(([key, title]) => ({
+        key,
+        title,
+        items: dedupeById((Array.isArray(data[key]) ? data[key] : []).map((r) => normalizeAnime(r)).filter(Boolean)).slice(0, 18),
+      }))
+      .filter((s) => s.items.length);
+    return { day: null, banners: [], sections };
   },
 
   async animeSection(name) {
-    const json = await request(`/api/anime/section/${encodeURIComponent(name)}`);
+    const json = await request(`${ANIME}/${enc(name)}?page=1`);
     return mapList(json.data, normalizeAnime);
   },
 
   async animeSchedule(day = 'SEMUA') {
-    const json = await request(`/api/anime/schedule${qs({ day })}`);
-    const data = json.data || {};
-    if (Array.isArray(data)) return [{ day, items: mapList(data, normalizeAnime) }];
-    return Object.entries(data)
-      .filter(([, v]) => Array.isArray(v))
-      .map(([d, v]) => ({ day: d, items: v.map(normalizeAnime).filter(Boolean) }));
+    const json = await request(`${ANIME}/schedule`);
+    const groups = (Array.isArray(json.data) ? json.data : []).map((g) => ({
+      day: String(g.day || '').toUpperCase(),
+      items: dedupeById((Array.isArray(g.list) ? g.list : []).map((r) => normalizeAnime({
+        ...r,
+        anime_slug: r.slug,
+        anime_title: r.title,
+        episode: r.episode,
+      })).filter(Boolean)),
+    }));
+    if (!day || day === 'SEMUA') return groups;
+    return groups.filter((g) => g.day === day);
   },
 
   async animeExplore() {
-    const json = await request('/api/anime/explore');
-    return json.data || {};
+    return filterListRaw();
   },
 
   async animeGenres() {
-    const json = await request('/api/anime/genres', { ttl: 30 * 60 * 1000 });
-    return extractList(json.data).map((g) => ({
-      id: String(g.id), name: g.name, poster: g.poster || null, group: g.group || 'Genre',
-    })).filter((g) => g.name);
+    const data = await filterListRaw();
+    return (data.genres || []).map((g) => ({ id: g.value, name: g.name, poster: null, group: 'Genre' })).filter((g) => g.id && g.name);
   },
 
   async animeStudios() {
-    const json = await request('/api/anime/studios', { ttl: 30 * 60 * 1000 });
-    return extractList(json.data).map((s) => ({ id: String(s.id), name: s.name })).filter((s) => s.name);
+    const data = await filterListRaw();
+    return (data.studios || []).map((s) => ({ id: s.value, name: s.name })).filter((s) => s.id && s.name);
   },
 
   async animeYears() {
-    const json = await request('/api/anime/years', { ttl: 30 * 60 * 1000 });
-    return extractList(json.data).map((y) =>
-      typeof y === 'object' ? { id: String(y.id ?? y.year ?? y.name), name: String(y.name ?? y.year ?? y.id) } : { id: String(y), name: String(y) },
-    ).filter((y) => y.name && y.name !== 'undefined');
+    const data = await filterListRaw();
+    const years = [...new Set((data.seasons || []).map((s) => s.year).filter(Boolean))].sort((a, b) => b - a);
+    return years.map((y) => ({ id: String(y), name: String(y) }));
   },
 
   async animeTypes() {
-    const json = await request('/api/anime/types', { ttl: 30 * 60 * 1000 });
-    return extractList(json.data).map((t) =>
-      typeof t === 'object' ? { id: String(t.id ?? t.name ?? t.type), name: String(t.name ?? t.type ?? t.id) } : { id: String(t), name: String(t) },
-    ).filter((t) => t.name && t.name !== 'undefined');
+    const data = await filterListRaw();
+    return (data.types || []).map((t) => ({ id: t.value, name: t.name })).filter((t) => t.id && t.name);
   },
 
   async animeSearch({ q = '', genre = '', sort = 'views', page = 0 } = {}) {
-    const json = await request(`/api/anime/search${qs({ q, genre, sort, page })}`);
+    const p = page + 1;
+    if (q) {
+      const json = await request(`${ANIME}/search${qs({ q, page: p })}`);
+      let items = mapList(json.data, normalizeAnime);
+      if (genre) items = items.filter((a) => a.genres.some((g) => g.toLowerCase().replace(/\s+/g, '-') === genre));
+      return items;
+    }
+    if (genre) return producers.animeByGenre(genre, page);
+    const order = { views: 'views', favorites: 'score', latest: 'update', title: 'title_az' }[sort] || 'views';
+    const json = await request(`${ANIME}/order/${enc(order)}?page=${p}`);
     return mapList(json.data, normalizeAnime);
   },
 
   async animeByGenre(id, page = 0) {
-    const json = await request(`/api/anime/genre/${encodeURIComponent(id)}${qs({ page })}`);
+    const json = await request(`${ANIME}/genre/${enc(id)}?page=${page + 1}`);
     return mapList(json.data, normalizeAnime);
   },
 
   async animeByStudio(name, page = 0) {
-    const json = await request(`/api/anime/studio${qs({ name, page })}`);
+    // UI mengirim value slug studio dari filterlist.
+    const json = await request(`${ANIME}/studio/${enc(name)}?page=${page + 1}`);
     return mapList(json.data, normalizeAnime);
   },
 
   async animeByYear(year, season = '', page = 0) {
-    const json = await request(`/api/anime/year/${encodeURIComponent(year)}${qs({ season, page })}`);
+    if (season) {
+      const json = await request(`${ANIME}/season/${enc(`${season.toLowerCase()}-${year}`)}?page=${page + 1}`);
+      return mapList(json.data, normalizeAnime);
+    }
+    const json = await request(`${ANIME}/filter${qs({ year, page: page + 1 })}`);
     return mapList(json.data, normalizeAnime);
   },
 
   async animeByType(type, page = 0) {
-    const json = await request(`/api/anime/type/${encodeURIComponent(type)}${qs({ page })}`);
+    const json = await request(`${ANIME}/type/${enc(String(type).toLowerCase())}?page=${page + 1}`);
     return mapList(json.data, normalizeAnime);
   },
 
   async animeDetail(id) {
-    const json = await request(`/api/anime/detail/${encodeURIComponent(id)}`);
-    const raw = json.data || {};
-    const anime = normalizeAnime(raw, { full: true });
-    const episodes = (Array.isArray(raw.episodes) ? raw.episodes : [])
-      .map(normalizeEpisode).filter(Boolean)
+    const raw = await animeDetailRaw(id);
+    const anime = normalizeAnime({ ...raw, slug: raw.slug || id }, { full: true });
+    const all = (Array.isArray(raw.episodes) ? raw.episodes : []).map(normalizeEpisode).filter(Boolean);
+    const episodes = all
+      .filter((e) => e.index !== '0')
       .sort((a, b) => (parseFloat(a.index) || 0) - (parseFloat(b.index) || 0));
-    return { anime, episodes, episodeTotal: raw.episode_total ?? episodes.length, seasons: raw.seasons || [] };
+    return {
+      anime,
+      episodes,
+      episodeTotal: episodes.length,
+      seasons: [],
+      trailer: raw.trailer || null,
+      batchDownloads: raw.batch_downloads || raw.batchDownloads || [],
+    };
   },
 
   async animeEpisodes(id) {
-    const json = await request(`/api/anime/episodes/${encodeURIComponent(id)}`);
-    return mapList(json.data, normalizeEpisode)
-      .sort((a, b) => (parseFloat(a.index) || 0) - (parseFloat(b.index) || 0));
+    const { episodes } = await producers.animeDetail(id);
+    return episodes;
   },
 
-  async animeStream(episodeId, forceRoute = null) {
-    // URL stream punya masa berlaku + kunci IP, jadi jangan di-cache lama.
-    const { json, route } = await requestWithRoute(
-      `/api/anime/stream/${encodeURIComponent(episodeId)}`,
-      { streamEndpoint: true, forceRoute },
-    );
+  async animeStream(episodeSlug) {
+    const json = await request(`${ANIME}/episode/${enc(episodeSlug)}`);
     const data = json.data || {};
-    const servers = (Array.isArray(data.servers) ? data.servers : []).map((s, i) => ({
-      key: `${s.server_id ?? s.name ?? 'server'}-${s.quality ?? i}`,
-      serverId: s.server_id ? String(s.server_id) : null,
-      name: s.name || 'Server',
-      quality: s.quality || null,
-      type: (s.type || 'direct').toLowerCase(),
-      // JSON direct -> stream_url host API apa adanya (IP sama dengan
-      // peminta JSON, diputar no-referrer). Hanya JSON same-origin yang
-      // ditulis ulang ke /stream-proxy. raw_url tidak pernah diproksi.
-      url: proxifyStreamUrl(s.stream_url || s.url || s.embed_url || s.iframe || null, route),
-      rawUrl: s.raw_url || null,
-      downloadUrl: proxifyStreamUrl(s.download_url || null, route),
-      expiresAt: s.expires_at || null,
-    })).filter((s) => s.url);
+    const rawServers = [
+      ...(Array.isArray(data.mirrors) ? data.mirrors.map((m) => ({
+        name: m.name || m.server || 'Server', url: m.url, type: m.type, quality: m.quality || null,
+      })) : []),
+      ...(Array.isArray(data.sources) ? data.sources.map((s) => ({
+        name: s.label || 'Server', url: s.url, type: s.kind, quality: s.quality || null,
+      })) : []),
+    ];
+    if (data.default_iframe && !rawServers.some((s) => s.url === data.default_iframe)) {
+      rawServers.unshift({ name: 'Server Utama', url: data.default_iframe, type: 'embed', quality: null });
+    }
+    const seen = new Set();
+    const servers = rawServers
+      .filter((s) => s.url && !seen.has(s.url) && seen.add(s.url))
+      .map((s, i) => {
+        const direct = /\.mp4(\?|$)/i.test(s.url) || /\.m3u8(\?|$)/i.test(s.url) || s.type === 'direct';
+        return {
+          key: `${s.name}-${i}`,
+          serverId: null,
+          name: s.name,
+          quality: s.quality || null,
+          type: direct ? 'direct' : 'embed',
+          url: s.url,
+          rawUrl: null,
+          downloadUrl: null,
+          expiresAt: null,
+        };
+      })
+      // Sumber direct (custom player) duluan, embed sesudahnya.
+      .sort((a, b) => (a.type === b.type ? 0 : a.type === 'direct' ? -1 : 1));
+    const downloads = (Array.isArray(data.downloads) ? data.downloads : []).flatMap((d) =>
+      (Array.isArray(d.links) ? d.links : []).map((l) => ({
+        name: l.server || 'Download',
+        quality: d.resolution || null,
+        format: d.format || null,
+        url: l.url,
+      })).filter((l) => l.url),
+    );
+    const episodeList = (Array.isArray(data.episode_list) ? data.episode_list : [])
+      .map(normalizeEpisode).filter(Boolean)
+      .sort((a, b) => (parseFloat(a.index) || 0) - (parseFloat(b.index) || 0));
+    const prevSlug = data.prev_episode || data.prev?.slug || null;
+    const nextSlug = data.next_episode || data.next?.slug || null;
     return {
-      route,
-      episode: data.episode ? normalizeEpisode(data.episode) : null,
-      episodeNext: data.episode_next ? normalizeEpisode(data.episode_next) : null,
+      route: activeRoute,
+      episode: normalizeEpisode({
+        slug: data.slug || episodeSlug,
+        num: data.episode,
+        title: data.title,
+        anime_slug: data.anime_slug || data.detail_slug,
+      }),
+      episodePrev: prevSlug ? { id: String(prevSlug) } : null,
+      episodeNext: nextSlug ? { id: String(nextSlug) } : null,
+      animeSlug: data.anime_slug || data.detail_slug || null,
+      animeTitle: data.anime_title || data.animeTitle || null,
+      episodeList,
       servers,
+      downloads,
     };
   },
 
   /* ---------------- Endpoint Komik ---------------- */
 
   async comicHome() {
-    const json = await request('/api/komik/home');
-    return { sections: extractSections(json.data, normalizeComic) };
+    const [latest, popular, recommended] = await Promise.allSettled([
+      request(`${COMIC}/latest`),
+      request(`${COMIC}/populer`),
+      request(`${COMIC}/recomen`),
+    ]);
+    const section = (key, title, result) => ({
+      key,
+      title,
+      items: result.status === 'fulfilled' ? mapList(result.value, normalizeComic).slice(0, 18) : [],
+    });
+    const sections = [
+      section('latest', 'Chapter Terbaru', latest),
+      section('popular', 'Komik Populer', popular),
+      section('rekomendasi', 'Rekomendasi Komik', recommended),
+    ].filter((s) => s.items.length);
+    if (!sections.length) throw new Error('Komik belum bisa dimuat');
+    return { sections };
   },
 
   async comicList(page = 1) {
-    const json = await request(`/api/komik/list${qs({ page })}`);
-    return mapList(json.data, normalizeComic);
+    const json = await request(`${COMIC}/latest?page=${page}`);
+    return mapList(json, normalizeComic);
   },
 
   async comicLatest(type = '') {
-    const path = type ? `/api/komik/latest/${encodeURIComponent(type)}` : '/api/komik/latest';
+    const path = type ? `${COMIC}/only/${enc(type)}` : `${COMIC}/latest`;
     const json = await request(path);
-    const sections = extractSections(json.data, normalizeComic);
-    return sections.length ? sections.flatMap((s) => s.items) : mapList(json.data, normalizeComic);
+    return mapList(json, normalizeComic);
   },
 
   async comicHot() {
-    const json = await request('/api/komik/hot');
-    const sections = extractSections(json.data, normalizeComic);
-    return sections.length ? sections.flatMap((s) => s.items) : mapList(json.data, normalizeComic);
+    const json = await request(`${COMIC}/top`);
+    return mapList(json, normalizeComic);
   },
 
   async comicPopular() {
-    const json = await request('/api/komik/popular');
-    const sections = extractSections(json.data, normalizeComic);
-    return sections.length ? sections.flatMap((s) => s.items) : mapList(json.data, normalizeComic);
+    const json = await request(`${COMIC}/populer`);
+    return mapList(json, normalizeComic);
   },
 
   async comicRecommended() {
-    const json = await request('/api/komik/rekomendasi');
-    const sections = extractSections(json.data, normalizeComic);
-    return sections.length ? sections.flatMap((s) => s.items) : mapList(json.data, normalizeComic);
+    const json = await request(`${COMIC}/recomen`);
+    return mapList(json, normalizeComic);
   },
 
   async comicSearch(q) {
-    const json = await request(`/api/komik/search${qs({ q })}`);
-    const sections = extractSections(json.data, normalizeComic);
-    return sections.length ? sections.flatMap((s) => s.items) : mapList(json.data, normalizeComic);
+    const json = await request(`${COMIC}/search/${enc(q)}`);
+    return mapList(json, normalizeComic);
   },
 
   async comicDetail(id) {
-    // Endpoint ini bisa lambat; beri waktu lebih panjang.
-    const json = await request(`/api/komik/detail/${encodeURIComponent(id)}`, { timeout: 45000 });
-    const raw = json.data?.series || json.data?.detail || json.data || {};
-    const comic = normalizeComic(Array.isArray(raw) ? raw[0] : raw, { full: true });
-    const chaptersRaw = raw.chapters || raw.chapter_list || json.data?.chapters || [];
-    const chapters = (Array.isArray(chaptersRaw) ? chaptersRaw : []).map(normalizeChapter).filter(Boolean);
+    const raw = await comicDetailRaw(id);
+    const comic = normalizeComic({ ...raw, slug: raw.slug || id }, { full: true });
+    const chapters = (Array.isArray(raw.chapters) ? raw.chapters : [])
+      .map(normalizeChapter).filter(Boolean)
+      .sort((a, b) => (parseFloat(a.number) || 0) - (parseFloat(b.number) || 0));
+    if (comic && chapters.length) {
+      comic.firstChapter = chapters[0];
+      comic.latestChapter = chapters[chapters.length - 1];
+    }
     return { comic, chapters };
   },
 
   async comicChapters(id) {
-    const json = await request(`/api/komik/chapters/${encodeURIComponent(id)}`, { timeout: 30000 });
-    let chapters = mapList(json.data, normalizeChapter);
-    if (!chapters.length) {
-      // Bukti nyata: /chapters/6426 (One Piece) mengembalikan data: []
-      // sedangkan /detail/6426 memuat 1222 chapter. Fallback ke detail
-      // agar tombol Chapter Berikutnya tidak mati.
-      const detail = await request(`/api/komik/detail/${encodeURIComponent(id)}`, { timeout: 45000 });
-      const raw = detail.data?.series || detail.data?.detail || detail.data || {};
-      const rawChapters = raw.chapters || raw.chapter_list || detail.data?.chapters || [];
-      chapters = (Array.isArray(rawChapters) ? rawChapters : []).map(normalizeChapter).filter(Boolean);
-    }
-    return chapters.sort((a, b) => (parseFloat(a.number) || 0) - (parseFloat(b.number) || 0));
+    const { chapters } = await producers.comicDetail(id);
+    return chapters;
   },
 
   async comicRead(id, chapter) {
-    const json = await request(
-      `/api/komik/read/${encodeURIComponent(id)}/${encodeURIComponent(chapter)}`,
-      { timeout: 45000 },
-    );
-    return { images: extractImages(json.data), raw: json.data };
+    const json = await request(`${COMIC}/chapter/${enc(chapter)}`, { timeout: 30000 });
+    const images = (Array.isArray(json.images) ? json.images : [])
+      .filter((u) => typeof u === 'string' && /^https?:\/\//.test(u));
+    const slugFromUrl = (u) => {
+      if (!u) return null;
+      const parts = String(u).replace(/\/$/, '').split('/');
+      return parts[parts.length - 1] || null;
+    };
+    return {
+      images,
+      raw: {
+        title: json.title || null,
+        number: chapterNumberFrom(chapter) || chapterNumberFrom(json.title),
+        navigation: {
+          prev: slugFromUrl(json.navigation?.prev),
+          next: slugFromUrl(json.navigation?.next),
+        },
+      },
+    };
   },
 };
 
 /* ---------- Pembungkus cache per endpoint ---------- */
 const CACHE_RULES = {
-  animeHome: { ttl: DEFAULT_TTL },
-  comicHome: { ttl: DEFAULT_TTL },
+  animeHome: { ttl: 10 * 60 * 1000 },
+  comicHome: { ttl: 10 * 60 * 1000 },
   animeSection: { ttl: DEFAULT_TTL },
-  animeSchedule: { ttl: 30 * 60 * 1000 },
-  animeExplore: { ttl: 30 * 60 * 1000 },
+  animeSchedule: { ttl: 60 * 60 * 1000 },
+  animeExplore: { ttl: MAX_STALE },
   animeGenres: { ttl: MAX_STALE },
   animeStudios: { ttl: MAX_STALE },
   animeYears: { ttl: MAX_STALE },
   animeTypes: { ttl: MAX_STALE },
-  animeSearch: { ttl: 2 * 60 * 1000, persist: false },
-  animeByGenre: { ttl: 2 * 60 * 1000, persist: false },
-  animeByStudio: { ttl: 2 * 60 * 1000, persist: false },
-  animeByYear: { ttl: 2 * 60 * 1000, persist: false },
-  animeByType: { ttl: 2 * 60 * 1000, persist: false },
+  animeSearch: { ttl: 5 * 60 * 1000, persist: false },
+  animeByGenre: { ttl: 10 * 60 * 1000, persist: false },
+  animeByStudio: { ttl: 10 * 60 * 1000, persist: false },
+  animeByYear: { ttl: 10 * 60 * 1000, persist: false },
+  animeByType: { ttl: 10 * 60 * 1000, persist: false },
   animeDetail: { ttl: 10 * 60 * 1000 },
   animeEpisodes: { ttl: 10 * 60 * 1000 },
-  animeStream: { ttl: 60 * 1000, persist: false, maxStale: 60 * 1000 },
-  comicList: { ttl: DEFAULT_TTL },
-  comicLatest: { ttl: DEFAULT_TTL },
-  comicHot: { ttl: DEFAULT_TTL },
-  comicPopular: { ttl: DEFAULT_TTL },
-  comicRecommended: { ttl: DEFAULT_TTL },
-  comicSearch: { ttl: 2 * 60 * 1000, persist: false },
+  animeStream: { ttl: 10 * 60 * 1000, persist: false, maxStale: 10 * 60 * 1000 },
+  comicList: { ttl: 10 * 60 * 1000 },
+  comicLatest: { ttl: 10 * 60 * 1000 },
+  comicHot: { ttl: 30 * 60 * 1000 },
+  comicPopular: { ttl: 30 * 60 * 1000 },
+  comicRecommended: { ttl: 30 * 60 * 1000 },
+  comicSearch: { ttl: 5 * 60 * 1000, persist: false },
   comicDetail: { ttl: 30 * 60 * 1000 },
-  comicChapters: { ttl: 10 * 60 * 1000 },
-  comicRead: { ttl: 5 * 60 * 1000, persist: false, maxStale: 5 * 60 * 1000 },
+  comicChapters: { ttl: 30 * 60 * 1000 },
+  comicRead: { ttl: 10 * 60 * 1000, persist: false, maxStale: 10 * 60 * 1000 },
 };
 
 export const cacheKey = (method, ...args) => `${method}:${JSON.stringify(args)}`;
@@ -598,34 +641,5 @@ export const api = Object.fromEntries(
   ]),
 );
 
-/* Prefetch: panaskan cache sebelum pengguna benar-benar membuka halaman. */
 api.prefetchAnimeDetail = (id) => { api.animeDetail(id).catch(() => {}); };
-// Tidak ada prefetch token stream: byte video diambil /api/play dalam satu
-// invokasi bersama JSON-nya (token terkunci IP peminta JSON).
-api.prefetchComic = (id) => { api.comicDetail(id).catch(() => {}); api.comicChapters(id).catch(() => {}); };
-
-/** Bentuk gambar reader bisa beragam — terima semuanya secara defensif. */
-function extractImages(data) {
-  const urls = [];
-  const push = (v) => {
-    if (typeof v === 'string' && /^https?:\/\//.test(v)) urls.push(v);
-    else if (v && typeof v === 'object') {
-      // raw_url (host gambar asli, mis. img.mangaku.top) duluan: URL
-      // /stream/ terkunci dan sering 403, raw biasanya lolos no-referrer.
-      const candidates = [v.raw_url, v.url, v.image, v.src, v.link, v.file]
-        .filter((u) => typeof u === 'string' && /^https?:\/\//.test(u));
-      if (candidates.length) urls.push([...new Set(candidates)]);
-    }
-  };
-  const walk = (node, depth = 0) => {
-    if (!node || depth > 4) return;
-    if (Array.isArray(node)) { node.forEach(push); return; }
-    if (typeof node === 'object') {
-      for (const key of ['images', 'pages', 'data', 'chapter_images', 'image_list', 'content']) {
-        if (node[key]) { walk(node[key], depth + 1); return; }
-      }
-    }
-  };
-  walk(data);
-  return urls;
-}
+api.prefetchComic = (id) => { api.comicDetail(id).catch(() => {}); };

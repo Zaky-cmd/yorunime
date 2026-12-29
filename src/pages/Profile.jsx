@@ -3,7 +3,7 @@ import {
   BookOpen, Bookmark, Check, Clapperboard, Database, History, MoonStar,
   Search, Server, ToggleLeft, ToggleRight, Trash2, UserRound,
 } from 'lucide-react';
-import { APP_NAME, API_BASE_URL, API_RATE_LIMIT_PER_MINUTE } from '../config';
+import { APP_NAME, API_BASE_URL, API_NAME, API_RATE_LIMIT_LABEL } from '../config';
 import { getActiveRouteLabel, onRouteChange } from '../services/api';
 import { useLibrary } from '../context/LibraryContext';
 
@@ -125,7 +125,7 @@ export default function Profile() {
         <dl className="mt-4 space-y-2.5 text-sm">
           <div className="flex flex-wrap justify-between gap-2">
             <dt className="text-zinc-500">Sumber data</dt>
-            <dd className="font-semibold">HaidarPlay</dd>
+            <dd className="font-semibold">{API_NAME} (Animekompi + BacaKomik)</dd>
           </div>
           <div className="flex flex-wrap justify-between gap-2">
             <dt className="text-zinc-500">Base URL</dt>
@@ -137,7 +137,7 @@ export default function Profile() {
           </div>
           <div className="flex flex-wrap justify-between gap-2">
             <dt className="text-zinc-500">Batas request API</dt>
-            <dd className="font-semibold">{API_RATE_LIMIT_PER_MINUTE} request/menit</dd>
+            <dd className="font-semibold">{API_RATE_LIMIT_LABEL}</dd>
           </div>
           <div className="flex flex-wrap justify-between gap-2">
             <dt className="flex items-center gap-1.5 text-zinc-500"><Database className="h-4 w-4" /> Penyimpanan</dt>

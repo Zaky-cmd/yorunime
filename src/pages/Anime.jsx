@@ -163,7 +163,7 @@ export default function Anime() {
               <Select label="Genre" placeholder="Semua genre" value={genre} onChange={setGenre}
                 options={(genres.data || []).map((g) => ({ id: g.id, name: g.name }))} />
               <Select label="Studio" placeholder="Semua studio" value={studio} onChange={setStudio}
-                options={(studios.data || []).map((s) => ({ id: s.name, name: s.name }))} />
+                options={(studios.data || []).map((s) => ({ id: s.id, name: s.name }))} />
               <Select label="Tahun" placeholder="Semua tahun" value={year} onChange={setYear}
                 options={years.data || []} />
               <Select label="Musim" placeholder="Semua musim" value={season} onChange={setSeason}
