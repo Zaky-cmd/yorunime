@@ -41,7 +41,12 @@ export default function ReadComic() {
   const currentIndex = chapters.findIndex((c) => c.id === String(chapterId));
   const current = chapters[currentIndex] || { id: String(chapterId), name: 'Chapter', number: null };
   const prev = currentIndex > 0 ? chapters[currentIndex - 1] : null;
-  const next = currentIndex >= 0 && currentIndex < chapters.length - 1 ? chapters[currentIndex + 1] : null;
+  const currentNumber = parseFloat(read.data?.raw?.number ?? current.number);
+  const next = currentIndex >= 0 && currentIndex < chapters.length - 1
+    ? chapters[currentIndex + 1]
+    : (Number.isFinite(currentNumber)
+      ? chapters.find((c) => parseFloat(c.number) > currentNumber) || null
+      : null);
   const images = read.data?.images || [];
 
   useEffect(() => {

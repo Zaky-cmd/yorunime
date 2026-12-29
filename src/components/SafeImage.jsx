@@ -29,7 +29,7 @@ import { useEffect, useRef, useState } from 'react';
  */
 
 const STREAM_HOST = 'anime.haidarxd.my.id';
-const ROUTE_KEY = 'yorunime-image-route-v6';
+const ROUTE_KEY = 'yorunime-image-route-v7';
 const MAX_CONCURRENT = 6;
 const ATTEMPT_TIMEOUT_MS = 10000;
 const RETRY_DELAY_MS = 1500;
@@ -44,9 +44,12 @@ function imageRoutes(src, width = 360, quality = 78) {
   }
   const weserv = `https://images.weserv.nl/?url=${encodeURIComponent(`ssl:${url.hostname}${url.pathname}${url.search}`)}&w=${width}&output=webp&q=${quality}`;
   if (url.hostname !== STREAM_HOST || !url.pathname.startsWith('/stream/')) {
+    // Host gambar asli (reader raw_url): direct no-referrer duluan,
+    // weserv cadangan, lalu proxy same-origin allowlist.
     return [
-      { src: weserv, referrerPolicy: 'no-referrer' },
-      { src, referrerPolicy: 'no-referrer' },
+      { src, referrerPolicy: 'no-referrer', timeout: 6000 },
+      { src: weserv, referrerPolicy: 'no-referrer', timeout: 6000 },
+      { src: `/api/image?u=${encodeURIComponent(src)}`, referrerPolicy: 'no-referrer', timeout: 6000 },
     ];
   }
   // Direct /stream/ terbukti 403 di live: jangan hukum tiap gambar dengan
@@ -67,7 +70,7 @@ function imageRoutes(src, width = 360, quality = 78) {
   const token = url.pathname.replace(/^\/stream\//, '');
   const sameOrigin = `/api/image?t=${encodeURIComponent(token)}`;
   return [
-    { src: weserv, referrerPolicy: 'no-referrer', timeout: 3500 },
+    { src: weserv, referrerPolicy: 'no-referrer', timeout: 6000 },
     { src: sameOrigin, referrerPolicy: 'no-referrer', timeout: 6000 },
     { src, referrerPolicy: 'no-referrer', timeout: 4000 },
   ];

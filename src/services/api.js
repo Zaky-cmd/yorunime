@@ -155,6 +155,24 @@ async function requestWithRoute(path, { timeout = 12000, streamEndpoint = false,
         ? ['direct', 'direct', ...same]
         : [...same, 'direct', ...PROXIES.keys()];
     let lastError;
+    // Katalog: same-origin dan direct diadu paralel — yang sehat duluan
+    // menang, tidak menunggu timeout 12 dtk berurutan (akar skeleton
+    // Jelajah tidak pernah terisi di HP).
+    if (!streamEndpoint && !forceRoute && routes[0] === 'same' && routes[1] === 'direct') {
+      try {
+        const winner = await Promise.any(['same', 'direct'].map(async (route) => {
+          const target = route === 'same' ? sameOriginUrl(path) : url;
+          const json = await fetchJson(target, Math.min(timeout, 9000));
+          if (json.success === false) throw new Error(json.message || 'Konten belum tersedia');
+          return { json, route };
+        }));
+        setRoute(winner.route);
+        return winner;
+      } catch (err) {
+        lastError = err?.errors?.[0] || err;
+        routes.splice(0, 2);
+      }
+    }
     for (let i = 0; i < routes.length; i += 1) {
       const route = routes[i];
       try {
@@ -573,8 +591,11 @@ function extractImages(data) {
   const push = (v) => {
     if (typeof v === 'string' && /^https?:\/\//.test(v)) urls.push(v);
     else if (v && typeof v === 'object') {
-      const u = v.url || v.image || v.src || v.link || v.file;
-      if (typeof u === 'string' && /^https?:\/\//.test(u)) urls.push(u);
+      // raw_url (host gambar asli, mis. img.mangaku.top) duluan: URL
+      // /stream/ terkunci dan sering 403, raw biasanya lolos no-referrer.
+      const candidates = [v.raw_url, v.url, v.image, v.src, v.link, v.file]
+        .filter((u) => typeof u === 'string' && /^https?:\/\//.test(u));
+      if (candidates.length) urls.push([...new Set(candidates)]);
     }
   };
   const walk = (node, depth = 0) => {
@@ -587,5 +608,5 @@ function extractImages(data) {
     }
   };
   walk(data);
-  return [...new Set(urls)];
+  return urls;
 }
