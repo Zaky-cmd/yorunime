@@ -563,7 +563,8 @@ export const api = Object.fromEntries(
 
 /* Prefetch: panaskan cache sebelum pengguna benar-benar membuka halaman. */
 api.prefetchAnimeDetail = (id) => { api.animeDetail(id).catch(() => {}); };
-api.prefetchStream = (episodeId) => { if (episodeId) api.animeStream(episodeId).catch(() => {}); };
+// Tidak ada prefetch token stream: byte video diambil /api/play dalam satu
+// invokasi bersama JSON-nya (token terkunci IP peminta JSON).
 api.prefetchComic = (id) => { api.comicDetail(id).catch(() => {}); api.comicChapters(id).catch(() => {}); };
 
 /** Bentuk gambar reader bisa beragam — terima semuanya secara defensif. */

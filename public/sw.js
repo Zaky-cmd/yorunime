@@ -7,7 +7,7 @@
  * Stream video (/stream-proxy/, /stream/, endpoint stream) tidak pernah
  * di-cache — token terkunci IP dan kedaluwarsa.
  */
-const VERSION = 'v3';
+const VERSION = 'v4';
 const IMG_CACHE = `yorunime-img-${VERSION}`;
 const ASSET_CACHE = `yorunime-assets-${VERSION}`;
 const API_CACHE = `yorunime-api-${VERSION}`;
@@ -34,12 +34,19 @@ async function trimCache(name, max) {
   }
 }
 
-async function cacheFirst(request, cacheName, trimTo) {
+async function cacheFirst(request, cacheName, trimTo, cors = false) {
   const cache = await caches.open(cacheName);
   const hit = await cache.match(request);
   if (hit) return hit;
-  const res = await fetch(request);
-  if (res.ok || res.type === 'opaque') {
+  // Gambar <img> datang sebagai no-cors -> respons opaque, dan opaque
+  // TIDAK membedakan 200 dari 403/404. Versi lama meng-cache opaque,
+  // jadi kegagalan weserv tersimpan permanen dan poster 0/12 tampil.
+  // Minta ulang sebagai CORS (weserv mengirim ACAO *) supaya status dan
+  // content-type bisa diperiksa; hanya gambar sukses yang di-cache.
+  const fetchReq = cors ? new Request(request.url, { mode: 'cors', credentials: 'omit' }) : request;
+  const res = await fetch(fetchReq);
+  const type = res.headers.get('content-type') || '';
+  if (res.ok && (!cors || type.startsWith('image/'))) {
     cache.put(request, res.clone()).then(() => { if (trimTo) trimCache(cacheName, trimTo); });
   }
   return res;
@@ -63,7 +70,7 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
 
   if (url.hostname === 'images.weserv.nl') {
-    event.respondWith(cacheFirst(request, IMG_CACHE, MAX_IMG_ENTRIES));
+    event.respondWith(cacheFirst(request, IMG_CACHE, MAX_IMG_ENTRIES, true).catch(() => fetch(request)));
     return;
   }
   if (url.hostname === 'anime.haidarxd.my.id') {
@@ -78,8 +85,8 @@ self.addEventListener('fetch', (event) => {
     return;
   }
   if (url.origin === self.location.origin) {
-    // Video lewat proxy same-origin: jangan pernah di-cache (Range + token).
-    if (url.pathname.startsWith('/stream-proxy/')) return;
+    // Video lewat proxy same-origin/function: jangan pernah di-cache.
+    if (url.pathname.startsWith('/stream-proxy/') || url.pathname === '/api/play') return;
     if (url.pathname.startsWith('/api-proxy/')) {
       if (url.pathname.startsWith('/api-proxy/anime/stream/')) return;
       event.respondWith(staleWhileRevalidate(request, API_CACHE));

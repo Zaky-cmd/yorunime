@@ -29,9 +29,9 @@ import { useEffect, useRef, useState } from 'react';
  */
 
 const STREAM_HOST = 'anime.haidarxd.my.id';
-const ROUTE_KEY = 'yorunime-image-route-v2';
-const MAX_CONCURRENT = 10;
-const ATTEMPT_TIMEOUT_MS = 8000;
+const ROUTE_KEY = 'yorunime-image-route-v3';
+const MAX_CONCURRENT = 8;
+const ATTEMPT_TIMEOUT_MS = 6000;
 const RETRY_DELAY_MS = 2500;
 
 function imageRoutes(src, width = 360, quality = 78) {
@@ -52,19 +52,19 @@ function imageRoutes(src, width = 360, quality = 78) {
   // Direct /stream/ terbukti 403 di live: jangan hukum tiap gambar dengan
   // dua kegagalan yang sudah diketahui. Weserv (varian kecil webp) duluan,
   // direct tetap jadi fallback terakhir bila proxy ikut tumbang.
+  // Rantai pendek: weserv terbukti tampil 6/6+6/6 di live. Proxy CORS
+  // publik lambat/mati dan membuat tiap gambar menunggu puluhan detik
+  // sebelum placeholder — dibuang. Direct no-referrer cadangan terakhir.
   return [
     { src: weserv, referrerPolicy: 'no-referrer' },
-    { src: `https://corsproxy.link/?url=${encodeURIComponent(src)}`, referrerPolicy: 'no-referrer' },
-    { src: `https://api.allorigins.win/raw?url=${encodeURIComponent(src)}`, referrerPolicy: 'no-referrer' },
     { src, referrerPolicy: 'no-referrer' },
-    { src, referrerPolicy: undefined },
   ];
 }
 
 let preferredRoute = (() => {
   try {
     const saved = Number(localStorage.getItem(ROUTE_KEY));
-    return Number.isInteger(saved) && saved > 0 ? saved : 0;
+    return saved === 1 ? 1 : 0;
   } catch {
     return 0;
   }
@@ -223,7 +223,7 @@ export default function SafeImage({
           observer.disconnect();
         }
       },
-      { rootMargin: '400px 400px' },
+      { rootMargin: '600px 600px' },
     );
     observer.observe(el);
     return () => observer.disconnect();

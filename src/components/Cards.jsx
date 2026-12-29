@@ -6,7 +6,7 @@ import { useLibrary } from '../context/LibraryContext';
 import SafeImage from './SafeImage';
 import { api } from '../services/api';
 
-export function PosterImage({ src, alt, className = '', width = 300, quality = 75 }) {
+export function PosterImage({ src, alt, className = '', width = 360, quality = 78 }) {
   return (
     <SafeImage
       src={src}

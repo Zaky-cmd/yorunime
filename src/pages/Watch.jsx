@@ -18,9 +18,9 @@ export default function Watch() {
   const navigate = useNavigate();
   const { recordWatch, watchHistory, settings, updateSettings, isBookmarked, toggleBookmark, showToast } = useLibrary();
   const [serverKey, setServerKey] = useState(null);
-  const [streamOverride, setStreamOverride] = useState(null);
   const [videoFailed, setVideoFailed] = useState(false);
-  const refetchedRef = useRef(false);
+  const [playNonce, setPlayNonce] = useState(0);
+  const fatalRef = useRef(0);
   const [theater, setTheater] = useState(false);
   const playerRef = useRef(null);
   const resumeRef = useRef(0);
@@ -30,7 +30,7 @@ export default function Watch() {
   const stream = useApi(() => api.animeStream(episodeId), [episodeId],
     { initial: peekCache(cacheKey('animeStream', episodeId)) });
 
-  const streamData = streamOverride || stream.data;
+  const streamData = stream.data;
   const anime = detail.data?.anime;
   const episodes = useMemo(() => detail.data?.episodes || [], [detail.data]);
   const currentIndex = episodes.findIndex((e) => e.id === String(episodeId));
@@ -40,7 +40,14 @@ export default function Watch() {
     ? episodes[currentIndex + 1]
     : streamData?.episodeNext || null;
 
-  const servers = streamData?.servers || [];
+  // Metadata stream hanya untuk daftar server/kualitas. Byte video selalu
+  // lewat /api/play (satu invokasi: JSON + video), jadi player tetap bisa
+  // jalan walau metadata gagal dimuat — kualitas standar jadi cadangannya.
+  const servers = streamData?.servers?.length
+    ? streamData.servers
+    : ['360p', '480p', '720p', '1080p'].map((q) => ({
+      key: `auto-${q}`, name: 'Auto', quality: q, type: 'direct', url: 'play',
+    }));
   const qualityNum = (srv) => parseInt(srv.quality, 10) || 0;
   const pickDefaultServer = () => {
     if (!servers.length) return null;
@@ -62,28 +69,25 @@ export default function Watch() {
 
   useEffect(() => {
     setServerKey(null);
-    setStreamOverride(null);
     setVideoFailed(false);
-    refetchedRef.current = false;
+    fatalRef.current = 0;
   }, [episodeId]);
 
-  // Video error (mis. 403/IP mismatch): ambil ulang JSON stream lewat
-  // jalur lain sekali — direct <-> same-origin — sebelum menyerah.
-  const handleVideoFatal = useCallback(async () => {
-    if (refetchedRef.current) { setVideoFailed(true); return; }
-    refetchedRef.current = true;
-    const other = streamData?.route === 'direct' ? 'same' : 'direct';
-    try {
-      const fresh = await api.animeStream(episodeId, other);
-      if (fresh?.servers?.length) {
-        setStreamOverride(fresh);
-        setServerKey(null);
-        showToast('Lagi nyoba jalur video lain…');
-        return;
-      }
-    } catch { /* jatuh ke pesan natural di bawah */ }
+  // Video error: function /api/play sudah mencoba stream_url lalu raw_url
+  // dalam satu invokasi. Di sini cukup turun kualitas sekali-dua kali
+  // (src baru = invokasi baru), baru tampilkan error natural.
+  const handleVideoFatal = useCallback(() => {
+    const lower = servers
+      .filter((srv) => qualityNum(srv) < qualityNum(activeServer || {}))
+      .sort((a, b) => qualityNum(b) - qualityNum(a))[0];
+    if (lower && fatalRef.current < 2) {
+      fatalRef.current += 1;
+      showToast(`Jalur ${activeServer?.quality || ''} macet, nyoba ${lower.quality}…`);
+      setServerKey(lower.key);
+      return;
+    }
     setVideoFailed(true);
-  }, [episodeId, streamData?.route, showToast]);
+  }, [servers, activeServer, showToast]);
 
   // Posisi terakhir untuk resume
   useEffect(() => {
@@ -107,13 +111,6 @@ export default function Watch() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [anime?.id, current?.id]);
 
-  useEffect(() => {
-    if (!streamData || !next?.id) return undefined;
-    const idle = window.requestIdleCallback || ((fn) => setTimeout(fn, 1500));
-    const handle = idle(() => api.prefetchStream(next.id));
-    return () => { if (window.cancelIdleCallback) window.cancelIdleCallback(handle); };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [streamData, next?.id]);
 
   const goEpisode = useCallback((ep) => {
     if (ep) navigate(`/nonton/${animeId}/${ep.id}`);
@@ -135,9 +132,6 @@ export default function Watch() {
       </div>
     );
   }
-  if (stream.error) {
-    return <ErrorState onRetry={stream.retry} message="Videonyanya belum bisa dimuat. Coba lagi, siapa tahu udah muncul." />;
-  }
 
   const saved = anime ? isBookmarked('anime', anime.id) : false;
 
@@ -154,9 +148,7 @@ export default function Watch() {
         </button>
       </div>
 
-      {servers.length === 0 ? (
-        <ErrorState onRetry={stream.retry} message="Yah, server videonya belum tersedia buat episode ini." />
-      ) : isEmbed(activeServer) ? (
+      {isEmbed(activeServer) ? (
         <div className="aspect-video w-full overflow-hidden rounded-3xl border border-white/[0.07] bg-black shadow-card">
           <iframe
             key={activeServer.key}
@@ -171,8 +163,8 @@ export default function Watch() {
       ) : (
         <VideoPlayer
           ref={playerRef}
-          key={`${streamData?.route || 'x'}-${activeServer.key}`}
-          src={activeServer.url}
+          key={`${episodeId}-${activeServer.key}-${playNonce}`}
+          src={`/api/play?episode=${encodeURIComponent(episodeId)}&quality=${encodeURIComponent(activeServer.quality || '480p')}`}
           poster={anime?.cover || anime?.poster}
           startAt={resumeRef.current}
           theater={theater}
@@ -228,8 +220,8 @@ export default function Watch() {
             {settings.autoNext ? <ToggleRight className="h-5 w-5 text-electric" /> : <ToggleLeft className="h-5 w-5 text-zinc-500" />}
             Auto-next {settings.autoNext ? 'nyala' : 'mati'}
           </button>
-          {activeServer?.downloadUrl && (
-            <a href={activeServer.downloadUrl} target="_blank" rel="noreferrer"
+          {activeServer && !isEmbed(activeServer) && (
+            <a href={`/api/play?episode=${encodeURIComponent(episodeId)}&quality=${encodeURIComponent(activeServer.quality || '480p')}&download=1`} target="_blank" rel="noreferrer"
               className="glass inline-flex items-center gap-2 rounded-full px-4 py-2.5 text-sm font-semibold text-zinc-200 transition hover:bg-white/10 active:scale-95">
               <Download className="h-4 w-4" /> Download {activeServer.quality || ''}
             </a>
@@ -238,7 +230,7 @@ export default function Watch() {
 
         {videoFailed && (
           <div className="mt-6">
-            <ErrorState onRetry={() => { refetchedRef.current = false; setVideoFailed(false); setStreamOverride(null); stream.retry(); }}
+            <ErrorState onRetry={() => { fatalRef.current = 0; setVideoFailed(false); setPlayNonce((n) => n + 1); }}
               message="Videonyanya belum bisa diputar dari jaringan ini. Coba lagi, atau ganti kualitas/server di bawah." />
           </div>
         )}
@@ -275,7 +267,7 @@ export default function Watch() {
             <div className="thin-scrollbar mt-4 grid max-h-[420px] grid-cols-4 gap-2 overflow-y-auto pr-1 sm:grid-cols-6 md:grid-cols-8 lg:grid-cols-10">
               {episodes.map((ep) => (
                 <Link key={ep.id} to={`/nonton/${animeId}/${ep.id}`}
-                  onPointerDown={() => api.prefetchStream(ep.id)}
+                  onPointerDown={() => import('./Watch').catch(() => {})}
                   aria-current={ep.id === String(episodeId) ? 'true' : undefined}
                   className={`rounded-xl py-2.5 text-center text-sm font-bold transition active:scale-95 ${
                     ep.id === String(episodeId)

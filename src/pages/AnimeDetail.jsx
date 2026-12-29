@@ -33,7 +33,7 @@ export default function AnimeDetail() {
     const target = lastWatched?.episodeId || episodes[0]?.id;
     if (!target) return undefined;
     const idle = window.requestIdleCallback || ((fn) => setTimeout(fn, 800));
-    const handle = idle(() => { api.prefetchStream(target); import('./Watch').catch(() => {}); });
+    const handle = idle(() => { import('./Watch').catch(() => {}); });
     return () => { if (window.cancelIdleCallback) window.cancelIdleCallback(handle); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [episodes.length, lastWatched?.episodeId]);
@@ -103,13 +103,13 @@ export default function AnimeDetail() {
             <div className="mt-5 flex flex-wrap gap-3">
               {lastWatched ? (
                 <Link to={`/nonton/${anime.id}/${lastWatched.episodeId}`}
-                  onPointerDown={() => api.prefetchStream(lastWatched.episodeId)}
+                  onPointerDown={() => import('./Watch').catch(() => {})}
                   className="inline-flex items-center gap-2 rounded-full bg-violet2 px-6 py-3 text-sm font-bold text-white shadow-glow transition hover:bg-violet-500 active:scale-95">
                   <Play className="h-5 w-5 fill-current" /> Lanjut {lastWatched.episodeTitle}
                 </Link>
               ) : firstEpisode ? (
                 <Link to={`/nonton/${anime.id}/${firstEpisode.id}`}
-                  onPointerDown={() => api.prefetchStream(firstEpisode.id)}
+                  onPointerDown={() => import('./Watch').catch(() => {})}
                   className="inline-flex items-center gap-2 rounded-full bg-violet2 px-6 py-3 text-sm font-bold text-white shadow-glow transition hover:bg-violet-500 active:scale-95">
                   <Play className="h-5 w-5 fill-current" /> Gas Nonton!
                 </Link>
@@ -175,7 +175,7 @@ export default function AnimeDetail() {
                 const watched = watchHistory.some((h) => h.animeId === anime.id && h.episodeId === ep.id);
                 return (
                   <Link key={ep.id} to={`/nonton/${anime.id}/${ep.id}`}
-                    onPointerDown={() => { api.prefetchStream(ep.id); import('./Watch').catch(() => {}); }}
+                    onPointerDown={() => { import('./Watch').catch(() => {}); }}
                     className={`group flex items-center gap-3.5 rounded-2xl border p-3 transition active:scale-[0.99] ${
                       watched ? 'border-violet2/35 bg-violet2/[0.08]' : 'border-white/[0.06] bg-white/[0.02] hover:border-violet2/40 hover:bg-violet2/[0.06]'
                     }`}>

@@ -77,13 +77,23 @@ aplikasi memakai proxy same-origin berupa **rewrite Vercel** di
 - `/api-proxy/*` → `https://anime.haidarxd.my.id/api/*`
 - `/stream-proxy/*` → `https://anime.haidarxd.my.id/stream/*`
 
-JSON stream diambil lewat `/api-proxy`, lalu URL video ditulis ulang ke
-`/stream-proxy/<token>`, sehingga token terikat dan diputar lewat jalur
-Vercel yang sama. Saat `npm run dev`, proxy Vite di `vite.config.js`
-meniru rewrite ini. Katalog yang gagal lewat same-origin jatuh ke fetch
-langsung, lalu proxy CORS publik (corsproxy.link, AllOrigins, corsproxy.io)
-hanya untuk GET JSON publik; endpoint stream tidak pernah lewat proxy CORS
-publik. Jalur aktif bisa dilihat di **Profile → Info API & Koneksi**.
+Byte video diputar lewat **Vercel Function `api/play.js`**
+(`/api/play?episode=<id>&quality=<360p|480p|720p|1080p>`): dalam SATU
+invokasi function mengambil JSON stream lalu mem-pipe byte videonya
+(Range diteruskan, `raw_url` jadi cadangan di invokasi yang sama).
+Ini satu-satunya jalur deterministik — bukti live menunjukkan JSON direct
+→ video direct maupun rewrite same-origin tetap `STREAM_IP_MISMATCH`,
+karena IP pengikat token harus sama persis dengan IP pengambil byte.
+Function bukan open proxy (episode numerik, kualitas dari daftar tetap,
+upstream hanya API untuk episode itu) dan video tidak di-cache.
+
+Catatan batas Vercel Hobby: function dibatasi durasi (di sini
+`maxDuration` 60 detik per request Range) dan bandwidth akun; menonton
+lama = banyak request Range + bandwidth keluar sebesar ukuran video.
+Untuk pemakaian ramai, pertimbangkan plan berbayar atau sumber stream
+yang tidak mengunci IP. Katalog tetap lewat `/api-proxy` dengan fallback
+fetch langsung lalu proxy CORS publik untuk GET JSON publik saja.
+Jalur aktif bisa dilihat di **Profile → Info API & Koneksi**.
 
 Cara mematikan proxy: set `VITE_API_BASE_URL` (lihat `.env.example`) —
 aplikasi akan fetch langsung ke host tersebut dan stream mungkin gagal
