@@ -38,7 +38,7 @@ export default function HeroBanner({ items }) {
     <section className="relative overflow-hidden rounded-3xl border border-white/[0.07] shadow-card" aria-label="Anime pilihan">
       <div className="relative h-[58vh] min-h-[400px] lg:h-[64vh]">
         <div key={current.id} className="anim-hero absolute inset-0">
-          <SafeImage src={[current.cover, current.poster]} alt="" loading="eager" width={960}
+          <SafeImage src={[current.cover, current.poster]} poster={{ type: 'anime', id: current.id, variant: 'cover' }} alt="" loading="eager" width={960}
             className="h-full w-full object-cover" />
         </div>
         <div className="absolute inset-0 bg-gradient-to-t from-ink via-ink/45 to-transparent" />
@@ -49,7 +49,7 @@ export default function HeroBanner({ items }) {
             key={`poster-${current.id}`}
             className="anim-fade-up hidden w-36 shrink-0 overflow-hidden rounded-2xl border border-white/15 shadow-card md:block lg:w-44"
           >
-            <SafeImage src={[current.poster, current.cover]} alt={current.title} loading="eager" width={360}
+            <SafeImage src={[current.poster, current.cover]} poster={{ type: 'anime', id: current.id }} alt={current.title} loading="eager" width={360}
               className="aspect-[2/3] w-full object-cover" />
           </div>
           <div key={current.id} className="anim-fade-up min-w-0 max-w-2xl">

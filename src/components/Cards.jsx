@@ -6,10 +6,11 @@ import { useLibrary } from '../context/LibraryContext';
 import SafeImage from './SafeImage';
 import { api } from '../services/api';
 
-export function PosterImage({ src, alt, className = '', width = 360, quality = 78 }) {
+export function PosterImage({ src, poster = null, alt, className = '', width = 360, quality = 78 }) {
   return (
     <SafeImage
       src={src}
+      poster={poster}
       alt={alt}
       className={className}
       width={width}
@@ -48,7 +49,7 @@ export const AnimeCard = memo(function AnimeCard({ anime, fluid = false }) {
       <Link to={`/anime/${anime.id}`} state={{ anime }} className="group block" aria-label={anime.title}
         onPointerDown={() => { api.prefetchAnimeDetail(anime.id); import('../pages/AnimeDetail').catch(() => {}); }}>
         <div className="relative overflow-hidden rounded-2xl border border-white/[0.06] bg-panel lg:shadow-card">
-          <PosterImage src={[anime.poster, anime.cover]} alt={anime.title}
+          <PosterImage src={[anime.poster, anime.cover]} poster={{ type: 'anime', id: anime.id }} alt={anime.title}
             className="aspect-[2/3] w-full object-cover lg:transition-transform lg:duration-500 lg:group-hover:scale-[1.07]" />
           <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/10 to-transparent opacity-90" />
           <BookmarkButton item={anime} />
@@ -85,7 +86,7 @@ export const ComicCard = memo(function ComicCard({ comic, fluid = false }) {
       <Link to={`/komik/${comic.id}`} state={{ comic }} className="group block" aria-label={comic.title}
         onPointerDown={() => { api.prefetchComic(comic.id); import('../pages/ComicDetail').catch(() => {}); }}>
         <div className="relative overflow-hidden rounded-2xl border border-white/[0.06] bg-panel lg:shadow-card">
-          <PosterImage src={[comic.poster, comic.cover]} alt={comic.title}
+          <PosterImage src={[comic.poster, comic.cover]} poster={{ type: 'comic', id: comic.id }} alt={comic.title}
             className="aspect-[2/3] w-full object-cover lg:transition-transform lg:duration-500 lg:group-hover:scale-[1.07]" />
           <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/10 to-transparent opacity-90" />
           <BookmarkButton item={comic} />

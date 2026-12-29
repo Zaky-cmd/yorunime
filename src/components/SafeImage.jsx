@@ -29,7 +29,7 @@ import { useEffect, useRef, useState } from 'react';
  */
 
 const STREAM_HOST = 'anime.haidarxd.my.id';
-const ROUTE_KEY = 'yorunime-image-route-v8';
+const ROUTE_KEY = 'yorunime-image-route-v9';
 const MAX_CONCURRENT = 6;
 const ATTEMPT_TIMEOUT_MS = 10000;
 const RETRY_DELAY_MS = 1500;
@@ -156,7 +156,30 @@ function tryLoad(route) {
   });
 }
 
-async function resolveCandidates(candidates, width, quality) {
+function posterRoute(poster) {
+  if (!poster || !poster.type || !poster.id) return null;
+  const variant = poster.variant === 'cover' ? '&variant=cover' : '';
+  return {
+    src: `/api/poster?type=${encodeURIComponent(poster.type)}&id=${encodeURIComponent(poster.id)}${variant}`,
+    referrerPolicy: 'no-referrer',
+    // Invokasi pertama mengambil JSON detail + gambar (komik bisa lambat);
+    // sesudahnya CDN. Timeout longgar agar tidak menyerah sebelum jadi.
+    timeout: 15000,
+  };
+}
+
+async function resolveCandidates(candidates, width, quality, poster) {
+  const viaPoster = posterRoute(poster);
+  if (viaPoster) {
+    const cachedPoster = successCache.get(`poster|${viaPoster.src}`);
+    if (cachedPoster) return cachedPoster;
+    // Jalur utama: function satu invokasi JSON+gambar (pola api/play
+    // yang terbukti untuk video). Weserv/direct tetap cadangan di bawah.
+    if (await tryLoad(viaPoster)) {
+      successCache.set(`poster|${viaPoster.src}`, viaPoster);
+      return viaPoster;
+    }
+  }
   for (const candidate of candidates) {
     const cached = successCache.get(`${width}|${candidate}`);
     if (cached) return cached;
@@ -177,14 +200,14 @@ async function resolveCandidates(candidates, width, quality) {
   return null;
 }
 
-function loadImage(candidates, width, quality, priority) {
-  const key = `${width}|${candidates.join('|')}`;
+function loadImage(candidates, width, quality, priority, poster) {
+  const key = `${width}|${poster ? `${poster.type}:${poster.id}:${poster.variant || 'poster'}` : ''}|${candidates.join('|')}`;
   if (!inflight.has(key)) {
     // Prioritas viewport masuk depan antrean (tetap dibatasi konkurensi
     // agar tidak burst); hanya eager/hero yang bypass antrean.
     const task = priority === 'eager'
-      ? resolveCandidates(candidates, width, quality)
-      : enqueue(() => resolveCandidates(candidates, width, quality), Boolean(priority));
+      ? resolveCandidates(candidates, width, quality, poster)
+      : enqueue(() => resolveCandidates(candidates, width, quality, poster), Boolean(priority));
     inflight.set(key, task.finally(() => inflight.delete(key)));
   }
   return inflight.get(key);
@@ -194,6 +217,7 @@ function loadImage(candidates, width, quality, priority) {
 
 export default function SafeImage({
   src,
+  poster = null,
   alt = '',
   className = '',
   loading = 'lazy',
@@ -206,7 +230,7 @@ export default function SafeImage({
     ? Math.min(widthProp, Math.max(640, Math.ceil((window.innerWidth * 1.6) / 10) * 10))
     : widthProp;
   const candidates = (Array.isArray(src) ? src : [src]).filter(Boolean);
-  const candidatesKey = candidates.join('|');
+  const candidatesKey = `${poster ? `${poster.type}:${poster.id}:${poster.variant || 'poster'}` : ''}|${candidates.join('|')}`;
   const [route, setRoute] = useState(() => {
     for (const candidate of candidates) {
       const cached = successCache.get(`${width}|${candidate}`);
@@ -252,13 +276,13 @@ export default function SafeImage({
   }, [visible, route, candidatesKey]);
 
   useEffect(() => {
-    if (!visible || route || !candidates.length) return undefined;
+    if (!visible || route || (!candidates.length && !poster)) return undefined;
     let cancelled = false;
     let retryTimer;
     const attempt = (tries = 0) => {
       const rect = holderRef.current?.getBoundingClientRect();
       const inViewport = rect && rect.top < window.innerHeight * 1.5 && rect.bottom > 0;
-      loadImage(candidates, width, quality, loading === 'eager' ? 'eager' : inViewport).then((result) => {
+      loadImage(candidates, width, quality, loading === 'eager' ? 'eager' : inViewport, poster).then((result) => {
         if (cancelled) return;
         if (result) {
           setRoute(result);
@@ -277,7 +301,7 @@ export default function SafeImage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible, candidatesKey]);
 
-  if (!candidates.length || failed) return fallback;
+  if ((!candidates.length && !poster) || failed) return fallback;
   if (!route) {
     return (
       <div

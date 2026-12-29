@@ -86,7 +86,7 @@ export default function BookmarkPage() {
                   <Link key={`${h.animeId}-${h.episodeId}`} to={`/nonton/${h.animeId}/${h.episodeId}`}
                     className="group flex items-center gap-3.5 rounded-2xl border border-white/[0.06] bg-white/[0.02] p-3 transition hover:border-violet2/40 hover:bg-violet2/[0.06]">
                     <span className="relative h-14 w-24 shrink-0 overflow-hidden rounded-xl">
-                      <PosterImage src={[h.cover, h.poster]} alt={h.title} className="h-full w-full object-cover" />
+                      <PosterImage src={[h.cover, h.poster]} poster={{ type: 'anime', id: h.animeId, variant: 'cover' }} alt={h.title} className="h-full w-full object-cover" />
                       <span className="absolute inset-0 flex items-center justify-center bg-black/35">
                         <Play className="h-5 w-5 fill-current text-white" />
                       </span>
@@ -111,7 +111,7 @@ export default function BookmarkPage() {
                   <Link key={`${h.comicId}-${h.chapterId}`} to={`/baca/${h.comicId}/${h.chapterId}`}
                     className="group flex items-center gap-3.5 rounded-2xl border border-white/[0.06] bg-white/[0.02] p-3 transition hover:border-violet2/40 hover:bg-violet2/[0.06]">
                     <span className="h-16 w-12 shrink-0 overflow-hidden rounded-xl">
-                      <PosterImage src={[h.poster, h.cover]} alt={h.title} className="h-full w-full object-cover" />
+                      <PosterImage src={[h.poster, h.cover]} poster={{ type: 'comic', id: h.comicId }} alt={h.title} className="h-full w-full object-cover" />
                     </span>
                     <span className="min-w-0">
                       <span className="block truncate font-semibold group-hover:text-electric">{h.title}</span>
