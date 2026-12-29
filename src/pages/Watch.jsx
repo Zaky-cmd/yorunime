@@ -10,8 +10,17 @@ import { useLibrary } from '../context/LibraryContext';
 import VideoPlayer from '../components/VideoPlayer';
 import { ErrorState } from '../components/States';
 
-const isEmbed = (s) =>
-  s && (['embed', 'iframe'].includes(s.type) || (!/\.mp4(\?|$)/i.test(s.url) && !/\.m3u8(\?|$)/i.test(s.url) && !s.url.includes('/stream/')));
+// Server direct (punya kualitas / URL stream) SELALU diputar lewat
+// /api/play. Bug lama: metadata dari jalur same-origin menulis ulang URL
+// jadi /stream-proxy/<token>, yang tidak mengandung '/stream/' sehingga
+// salah dikenali embed -> iframe memuat token terkunci IP -> mismatch.
+const isEmbed = (s) => {
+  if (!s) return false;
+  if (s.type === 'direct' || s.quality) return false;
+  if (!s.url || s.url.includes('/stream/') || s.url.includes('/stream-proxy/')) return false;
+  return ['embed', 'iframe'].includes(s.type)
+    || (!/\.mp4(\?|$)/i.test(s.url) && !/\.m3u8(\?|$)/i.test(s.url));
+};
 
 export default function Watch() {
   const { animeId, episodeId } = useParams();

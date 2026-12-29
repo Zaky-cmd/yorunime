@@ -29,10 +29,10 @@ import { useEffect, useRef, useState } from 'react';
  */
 
 const STREAM_HOST = 'anime.haidarxd.my.id';
-const ROUTE_KEY = 'yorunime-image-route-v4';
-const MAX_CONCURRENT = 8;
-const ATTEMPT_TIMEOUT_MS = 6000;
-const RETRY_DELAY_MS = 2500;
+const ROUTE_KEY = 'yorunime-image-route-v5';
+const MAX_CONCURRENT = 6;
+const ATTEMPT_TIMEOUT_MS = 10000;
+const RETRY_DELAY_MS = 1500;
 
 function imageRoutes(src, width = 360, quality = 78) {
   if (!src || typeof src !== 'string') return [];
@@ -147,7 +147,7 @@ async function resolveCandidates(candidates, width, quality) {
   }
   for (const candidate of candidates) {
     const routes = imageRoutes(candidate, width, quality);
-    const order = routes.map((_, i) => (preferredRoute + i) % Math.max(routes.length, 1));
+    const order = routes.map((_, i) => i); // weserv selalu duluan
     for (const routeIndex of order) {
       const route = routes[routeIndex];
       // eslint-disable-next-line no-await-in-loop
@@ -239,21 +239,21 @@ export default function SafeImage({
     if (!visible || route || !candidates.length) return undefined;
     let cancelled = false;
     let retryTimer;
-    const attempt = (isRetry) => {
+    const attempt = (tries = 0) => {
       const rect = holderRef.current?.getBoundingClientRect();
       const inViewport = rect && rect.top < window.innerHeight * 1.5 && rect.bottom > 0;
       loadImage(candidates, width, quality, loading === 'eager' ? 'eager' : inViewport).then((result) => {
         if (cancelled) return;
         if (result) {
           setRoute(result);
-        } else if (!isRetry) {
-          retryTimer = setTimeout(() => attempt(true), RETRY_DELAY_MS);
+        } else if (tries < 2) {
+          retryTimer = setTimeout(() => attempt(tries + 1), RETRY_DELAY_MS * (tries + 1));
         } else {
           setFailed(true);
         }
       });
     };
-    attempt(false);
+    attempt(0);
     return () => {
       cancelled = true;
       clearTimeout(retryTimer);
