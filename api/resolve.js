@@ -139,7 +139,8 @@ async function pipeMedia(req, res, mediaUrl, { referer, cookie } = {}) {
     }
     lastStatus = upstream.status;
     const type = upstream.headers.get('content-type') || '';
-    const isPlaylist = /\.m3u8(\?|$)/i.test(mediaUrl.href) || /mpegurl/i.test(type);
+    const isPlaylist = /\.m3u8(\?|$)/i.test(mediaUrl.href)
+      || /[?&]r_file=[^&]*\.m3u8/i.test(mediaUrl.href) || /mpegurl/i.test(type);
     if (!(upstream.status === 200 || upstream.status === 206) || (!isPlaylist && !/video\/|application\/octet-stream/i.test(type))) {
       try { await upstream.body?.cancel(); } catch { /* abaikan */ }
       continue;
@@ -210,7 +211,15 @@ export default async function handler(req, res) {
     let media;
     try { media = new URL(String(req.query.media)); } catch { res.status(400).send('URL media tidak valid.'); return; }
     const hlsHost = String(req.query.hlsHost || '').toLowerCase();
-    if (!isPublicHttps(media) || media.hostname.toLowerCase() !== hlsHost
+    // Playlist Premium (mecdn) menunjuk varian/segmen di host CDN Rumble
+    // (*.rumble.cloud, file .tar?r_file=media-N.ts), jadi host segmen
+    // boleh beda dari host playlist asalkan masih di allowlist CDN ini
+    // dan playlist asalnya dari host embed yang dikenal.
+    const SEGMENT_HOSTS = ['rumble.cloud', 'mecdn.website'];
+    const mediaHost = media.hostname.toLowerCase();
+    const hostOk = (mediaHost === hlsHost && hostAllowed(hlsHost, [...EMBED_HOSTS, ...SEGMENT_HOSTS]))
+      || (hostAllowed(mediaHost, SEGMENT_HOSTS) && hostAllowed(hlsHost, EMBED_HOSTS));
+    if (!isPublicHttps(media) || !hostOk
       || !/\.(m3u8|ts|m4s|mp4|key|aac|tar)(\?|$)/i.test(media.href)) {
       res.status(400).send('URL media tidak diizinkan.');
       return;

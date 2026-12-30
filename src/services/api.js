@@ -578,7 +578,9 @@ const producers = {
           type: 'direct',
           custom: true,
           resolved: true,
-          hlsHint: /minochinos|callistanise|novaplayer|short\.icu/.test(host),
+          // mecdn (Premium donghua) HLS: tanpa hint ini src /api/resolve
+          // tidak mengandung .m3u8 sehingga browser gagal memutarnya.
+          hlsHint: /minochinos|callistanise|novaplayer|short\.icu|mecdn\.website/.test(host),
           priority: /blogger/.test(host) ? 0 : /mp4upload|mecdn/.test(host) ? 1 : 3,
           url: `/api/resolve?url=${encodeURIComponent(srv.url)}`,
           embedUrl: srv.url,
