@@ -274,12 +274,16 @@ async function handleResolve(req, res) {
     // (*.rumble.cloud, file .tar?r_file=media-N.ts), jadi host segmen
     // boleh beda dari host playlist asalkan masih di allowlist CDN ini
     // dan playlist asalnya dari host embed yang dikenal.
-    const SEGMENT_HOSTS = ['rumble.cloud', 'mecdn.website', 'dmcdn.net', 'dailymotion.com', 'okcdn.ru', 'mycdn.me'];
+    const SEGMENT_HOSTS = ['rumble.cloud', 'mecdn.website', 'dmcdn.net', 'dailymotion.com', 'okcdn.ru', 'mycdn.me', 'acek-cdn.com'];
     const mediaHost = media.hostname.toLowerCase();
     const hostOk = (mediaHost === hlsHost && hostAllowed(hlsHost, [...EMBED_HOSTS, ...SEGMENT_HOSTS]))
       || (hostAllowed(mediaHost, SEGMENT_HOSTS) && hostAllowed(hlsHost, EMBED_HOSTS));
-    if (!isPublicHttps(media) || !hostOk
-      || !/\.(m3u8|ts|m4s|mp4|key|aac|tar)(\?|$)/i.test(media.href)) {
+    // Varian OK.ru berbentuk .../video/ tanpa ekstensi file; untuk host
+    // CDN segmen yang dikenal, ekstensi tidak diwajibkan karena
+    // pipeMedia tetap memvalidasi content-type video/playlist upstream.
+    const extOk = /\.(m3u8|ts|m4s|mp4|key|aac|tar)(\?|$)/i.test(media.href)
+      || hostAllowed(mediaHost, SEGMENT_HOSTS);
+    if (!isPublicHttps(media) || !hostOk || !extOk) {
       res.status(400).send('URL media tidak diizinkan.');
       return;
     }
