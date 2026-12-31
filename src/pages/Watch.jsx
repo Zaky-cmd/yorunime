@@ -4,7 +4,7 @@ import {
   Bookmark, BookmarkCheck, ChevronLeft, Download, ListVideo, MonitorPlay,
   Play, RectangleHorizontal, SkipBack, SkipForward, ToggleLeft, ToggleRight,
 } from 'lucide-react';
-import { api, cacheKey, peekCache } from '../services/api';
+import { api, cacheKey, normalizeQuality, peekCache } from '../services/api';
 import { useApi } from '../hooks/useApi';
 import { useLibrary } from '../context/LibraryContext';
 import VideoPlayer from '../components/VideoPlayer';
@@ -28,7 +28,7 @@ export default function Watch() {
   const [embedStarted, setEmbedStarted] = useState(false);
   const [extraServers, setExtraServers] = useState([]);
   const [hlsLevels, setHlsLevels] = useState([]);
-  const [selectedQuality, setSelectedQuality] = useState(() => settings.quality || 'Otomatis');
+  const [selectedQuality, setSelectedQuality] = useState(() => normalizeQuality(settings.quality) || 'Otomatis');
   const triedRef = useRef(new Set());
   const playedRef = useRef(false);
   const playerRef = useRef(null);
@@ -54,7 +54,15 @@ export default function Watch() {
     return all.filter((srv) => { const k = srv.embedUrl || srv.url; return !seen.has(k) && seen.add(k); })
       .sort((a, b) => (a.custom === b.custom ? a.priority - b.priority : a.custom ? -1 : 1));
   }, [streamData, extraServers]);
-  const downloads = streamData?.downloads || [];
+  const downloads = useMemo(() => {
+    const seen = new Set();
+    return (streamData?.downloads || [])
+      .map((d) => ({ ...d, quality: normalizeQuality(d.quality) || d.quality,
+        format: d.format ? String(d.format).toUpperCase() : d.format }))
+      .filter((d) => { const k = `${d.quality || ''}|${d.format || ''}`;
+        return !seen.has(k) && seen.add(k); })
+      .sort((a, b) => (parseInt(b.quality) || 0) - (parseInt(a.quality) || 0));
+  }, [streamData]);
   const pickDefaultServer = () => {
     if (!servers.length) return null;
     // Server custom terakhir yang terbukti berputar di perangkat ini
@@ -314,9 +322,9 @@ export default function Watch() {
 
         {servers.length > 0 && (() => {
           const qualities = [...new Set([
-            ...servers.map((srv) => srv.quality).filter(Boolean),
+            ...servers.map((srv) => normalizeQuality(srv.quality)).filter(Boolean),
             ...hlsLevels.map((h) => `${h}p`),
-            ...downloads.map((d) => d.quality).filter(Boolean),
+            ...downloads.map((d) => normalizeQuality(d.quality)).filter(Boolean),
           ])].sort((a, b) => parseInt(b) - parseInt(a));
           const options = ['Otomatis', ...qualities];
           return (

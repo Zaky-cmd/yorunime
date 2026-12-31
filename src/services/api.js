@@ -723,8 +723,8 @@ const producers = {
     const downloads = (Array.isArray(data.downloads) ? data.downloads : []).flatMap((d) =>
       (Array.isArray(d.links) ? d.links : []).map((l) => ({
         name: l.server || 'Download',
-        quality: d.resolution || null,
-        format: d.format || null,
+        quality: normalizeQuality(d.resolution) || d.resolution || null,
+        format: d.format ? String(d.format).toUpperCase() : null,
         url: l.url,
       })).filter((l) => l.url),
     );
