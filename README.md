@@ -7,6 +7,17 @@ riwayat tersimpan lokal di browser (localStorage). Satu function
 same-origin (`api/resolve.js`) me-resolve server embed episode menjadi
 file MP4/HLS supaya bisa diputar custom player YORUNIME.
 
+## Download
+
+- **APK Android:** [Download yorunime.apk](https://github.com/Zaky-cmd/yorunime/releases/latest/download/yorunime.apk)
+  (Android 7.0 ke atas, izin hanya internet). Cara install: download
+  file-nya, tap, izinkan "install dari sumber tidak dikenal" bila diminta,
+  dan pilih "Tetap install" bila Play Protect memperingatkan. APK dibangun
+  otomatis oleh GitHub Actions dari source di repo ini
+  (`.github/workflows/release-apk.yml`) dan diterbitkan ke
+  [GitHub Release](https://github.com/Zaky-cmd/yorunime/releases/latest).
+- **Versi web:** https://yorunime-self.vercel.app
+
 ## Cara Menjalankan
 
 Butuh Node.js 18+.
