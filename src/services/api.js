@@ -43,8 +43,8 @@ function setRoute(route) {
 }
 
 /* ---------- Cache stale-while-revalidate (memori + persisten) ---------- */
-const PERSIST_KEY = 'yorunime-api-cache-sanka-v2';
-const OLD_PERSIST_KEYS_EXTRA = ['yorunime-api-cache-sanka-v1'];
+const PERSIST_KEY = 'yorunime-api-cache-sanka-v3';
+const OLD_PERSIST_KEYS_EXTRA = ['yorunime-api-cache-sanka-v1','yorunime-api-cache-sanka-v2'];
 const OLD_PERSIST_KEYS = ['yorunime-api-cache-v2', 'yorunime-catalog-route'];
 const MAX_PERSIST_BYTES = 1_400_000;
 const MAX_ENTRY_BYTES = 350_000;
@@ -327,6 +327,176 @@ const dedupeById = (items) => {
   return items.filter((i) => !seen.has(i.id) && seen.add(i.id));
 };
 
+
+/* ---------- Multi-sumber Sanka Vollerei (digabung jadi satu) ----------
+ * Sumber terverifikasi live 1 Jan 2027: Animekompi (primer), Otakudesu,
+ * Samehadaku, Donghua (Anichin), Donghub, Nimegami, Animasu, Oploverz.
+ * Katalog/pencarian digabung + dedupe judul; server episode dari semua
+ * sumber dicoba otomatis di balik layar. Nama sumber/server tidak
+ * ditampilkan ke pengguna, hanya pilihan resolusi. */
+export const normalizeQuality = (v) => {
+  const m = String(v || '').match(/(2160|1440|1080|720|480|360|240)\s*p/i);
+  return m ? `${m[1]}p` : null;
+};
+export const titleKey = (t) => cleanText(t || '').toLowerCase()
+  .replace(/\b(subtitle indonesia|sub indo|subtitle|batch|tamat|end)\b/g, ' ')
+  .replace(/episode\s*\d+.*$/,' ')
+  .replace(/[^a-z0-9]+/g,' ').trim();
+const cleanTitle = (t) => cleanText(String(t||'').split('\t')[0])
+  .replace(/\s+(Subtitle Indonesia|Sub Indo)$/i,'').trim();
+const RESOLVABLE_HOSTS = ['blogger.com','mp4upload.com','minochinos.com','callistanise.com','novaplayer.top','short.icu','mecdn.website','dailymotion.com','ok.ru','rpmplay.me','morencius.com','abyssplayer.com','hgcloud.to','rubyvidhub.com','desustream.net','vidhide','streamwish','filemoon','doodstream','voe.sx','mixdrop','upstream','mp4upload','uqload','fembed','streamsb','sbembed','netu','hqq'];
+const hostOf = (u) => { try { return new URL(u).hostname.toLowerCase(); } catch { return ''; } };
+const isResolvable = (u) => RESOLVABLE_HOSTS.some((h) => hostOf(u) === h || hostOf(u).endsWith(`.${h}`) || hostOf(u).includes(h));
+
+export function buildServers(rawServers, source = 'animekompi') {
+  const seen = new Set();
+  const unique = (rawServers||[]).filter((srv) => srv && srv.url && !seen.has(srv.url) && seen.add(srv.url));
+  const directNames = new Set(unique.filter((srv)=>srv.type==='direct'||/pixeldrain\.com\/api\/file\//i.test(srv.url)).map((srv)=>String(srv.name||'').toLowerCase()));
+  const servers = [];
+  unique.forEach((srv,i)=>{
+    const host = hostOf(srv.url);
+    const isPixelDirect = /pixeldrain\.com\/api\/file\//i.test(srv.url);
+    const isFile = /\.(mp4|m3u8)(\?|$)/i.test(srv.url);
+    if (!isPixelDirect && directNames.has(String(srv.name||'').toLowerCase()) && host.endsWith('animekompi.sbs')) return;
+    const base = { key:`${source}-${srv.name||'srv'}-${i}`, name:srv.name||'Server', source,
+      quality: normalizeQuality(srv.quality) || normalizeQuality(srv.name) || normalizeQuality(srv.url),
+      serverId:null, rawUrl:null, downloadUrl:null, expiresAt:null };
+    if (isPixelDirect || isFile || (srv.type==='direct' && !isResolvable(srv.url))) {
+      servers.push({...base,type:'direct',custom:true,priority:isPixelDirect?5:2,url:srv.url});
+      return;
+    }
+    if (isResolvable(srv.url)) {
+      servers.push({...base,type:'direct',custom:true,resolved:true,
+        hlsHint:/minochinos|callistanise|novaplayer|short\.icu|mecdn\.website|dailymotion|ok\.ru|rpmplay|morencius|abyssplayer|hgcloud|rubyvidhub|desustream|vidhide|streamwish|filemoon/.test(host),
+        priority:/blogger/.test(host)?0:/mp4upload|mecdn/.test(host)?1:3,
+        url:`${RESOLVER_BASE_URL}/api/resolve?url=${encodeURIComponent(srv.url)}`,embedUrl:srv.url});
+      servers.push({...base,key:`${base.key}-embed`,name:`${base.name} (cadangan)`,type:'embed',custom:false,priority:9,url:srv.url});
+      return;
+    }
+    servers.push({...base,type:'embed',custom:false,priority:9,url:srv.url});
+  });
+  return servers.sort((a,b)=>a.priority-b.priority);
+}
+
+const srcItem = (source, slug, raw) => {
+  if (!slug) return null;
+  const title = cleanTitle(raw.title);
+  if (!title || /\[batch\]/i.test(raw.title||'')) return null;
+  return { kind:'anime', id: source==='animekompi'?String(slug):`${source}~${slug}`,
+    source, sourceSlug:String(slug), sources:[{source,slug:String(slug)}],
+    title, altTitle:'', poster:raw.poster||raw.image||null, cover:raw.poster||raw.image||null,
+    type:raw.type||null, year:raw.year||null, day:null, status:statusLabel(raw.status),
+    genres:names(raw.genreList||raw.genres), studio:null, views:null, favorites:null,
+    rating:ratingLabel(typeof raw.score==='object'?raw.score?.value:raw.score),
+    synopsis:'', latestEpisode:null, latestEpisodeSlug:null, airedStart:null, airedEnd:null,
+    scheduleTime:null, keyTime:null };
+};
+function mergeItems(lists) {
+  const byKey = new Map();
+  for (const item of lists.flat()) {
+    if (!item) continue;
+    const key = titleKey(item.title) || item.id;
+    const prev = byKey.get(key);
+    if (!prev) { byKey.set(key,{...item,sources:[...(item.sources||[{source:item.source||'animekompi',slug:item.sourceSlug||item.id}])]}); continue; }
+    for (const s of (item.sources||[])) if (!prev.sources.some((x)=>x.source===s.source)) prev.sources.push(s);
+    if (!prev.poster && item.poster) { prev.poster=item.poster; prev.cover=item.cover; }
+    if (!prev.rating && item.rating) prev.rating=item.rating;
+    // Animekompi tetap ID kanonik agar bookmark/riwayat lama valid.
+    if (item.source==='animekompi' && prev.source!=='animekompi') {
+      const sources=prev.sources; Object.assign(prev,item,{sources});
+    }
+  }
+  return [...byKey.values()];
+}
+const SOURCE_SEARCH = {
+  otakudesu: async (q)=>{ const j=await request(`/anime/search/${enc(q)}`); return (j.data?.animeList||[]).map(r=>srcItem('otakudesu',r.animeId,r)); },
+  samehadaku: async (q)=>{ const j=await request(`/anime/samehadaku/search${qs({q})}`); return (j.data?.animeList||[]).map(r=>srcItem('samehadaku',r.animeId,r)); },
+  donghua: async (q)=>{ const j=await request(`/anime/donghua/search/${enc(q)}`); return (Array.isArray(j.data)?j.data:[]).map(r=>srcItem('donghua',r.slug,r)); },
+  donghub: async (q)=>{ const j=await request(`/anime/donghub/search/${enc(q)}`); return (Array.isArray(j.data)?j.data:[]).map(r=>srcItem('donghub',r.slug,r)); },
+  nimegami: async (q)=>{ const j=await request(`/anime/nimegami/search/${enc(q)}`); return (j.anime_list||[]).map(r=>srcItem('nimegami',r.slug,r)); },
+  animasu: async (q)=>{ const j=await request(`/anime/animasu/search/${enc(q)}`); return (j.animes||[]).map(r=>srcItem('animasu',r.slug,r)); },
+  oploverz: async (q)=>{ const j=await request(`/anime/oploverz/search/${enc(q)}`); return (j.anime_list||[]).map(r=>srcItem('oploverz',r.slug||r.animeId,r)); },
+};
+async function searchAllSources(q) {
+  const results = await Promise.allSettled(Object.values(SOURCE_SEARCH).map((fn)=>fn(q)));
+  return results.flatMap((r)=>r.status==='fulfilled'?r.value:[]);
+}
+const epNum = (v)=>{ const m=String(v??'').match(/(\d+(?:\.\d+)?)/); return m?String(parseFloat(m[1])):null; };
+async function sourceDetail(source, slug) {
+  if (source==='otakudesu' || source==='samehadaku') {
+    const path = source==='otakudesu' ? `/anime/anime/${enc(slug)}` : `/anime/samehadaku/anime/${enc(slug)}`;
+    const j = await request(path); const d=j.data||{};
+    const anime = srcItem(source, slug, {...d, score: typeof d.score==='object'?d.score.value:d.score});
+    if (anime) { anime.synopsis=cleanSynopsis((d.synopsis?.paragraphs||[]).join(' ')); anime.studio=d.studios||null; anime.genres=names(d.genreList); }
+    const episodes=(d.episodeList||[]).map(e=>{ const n=epNum(e.eps??e.title); return n?{id:`${source}~${e.episodeId}`,index:n,title:`Episode ${n}`,views:null,date:e.date||null,isNew:false,image:null,animeId:`${source}~${slug}`,source,sourceEpisodeSlug:e.episodeId}:null; }).filter(Boolean).sort((a,b)=>parseFloat(a.index)-parseFloat(b.index));
+    return {anime,episodes,episodeTotal:episodes.length,seasons:[],trailer:null,batchDownloads:[]};
+  }
+  if (source==='donghua' || source==='donghub') {
+    const j = await request(`/anime/${source}/detail/${enc(slug)}`); const d=j.data||j;
+    const anime = srcItem(source, slug, d);
+    if (anime) { anime.synopsis=cleanSynopsis(d.synopsis); anime.studio=d.network||d.info?.network||null; anime.genres=names(d.genres); anime.rating=ratingLabel(d.rating); }
+    const list = d.episodes_list || d.episodes || [];
+    const episodes=list.map(e=>{ const n=epNum(e.episode_number??e.episode); return n&&e.slug?{id:`${source}~${e.slug}`,index:n,title:`Episode ${n}`,views:null,date:e.release_date||e.date||null,isNew:false,image:null,animeId:`${source}~${slug}`,source,sourceEpisodeSlug:e.slug}:null; }).filter(Boolean).sort((a,b)=>parseFloat(a.index)-parseFloat(b.index));
+    return {anime,episodes,episodeTotal:episodes.length,seasons:[],trailer:null,batchDownloads:[]};
+  }
+  if (source==='nimegami') {
+    const j = await request(`/anime/nimegami/detail/${enc(slug)}`); const d=j.detail||{};
+    const anime = srcItem(source, slug, d);
+    if (anime) anime.synopsis=cleanSynopsis(d.synopsis);
+    const episodes=Object.keys(j.streams_by_episode||{}).map(k=>{ const n=epNum(k); return n?{id:`nimegami~${slug}~${n}`,index:n,title:`Episode ${n}`,views:null,date:null,isNew:false,image:null,animeId:`nimegami~${slug}`,source,sourceEpisodeSlug:`${slug}~${n}`}:null; }).filter(Boolean).sort((a,b)=>parseFloat(a.index)-parseFloat(b.index));
+    return {anime,episodes,episodeTotal:episodes.length,seasons:[],trailer:null,batchDownloads:[]};
+  }
+  throw new Error('Sumber belum didukung');
+}
+async function qualityServers(source, data) {
+  const raw=[];
+  if (data.defaultStreamingUrl) raw.push({name:'Utama',url:data.defaultStreamingUrl,type:'embed',quality:null});
+  const qualities=data.server?.qualities||[];
+  // Satu server per resolusi (yang pertama) agar request hemat; nama
+  // host tidak pernah ditampilkan, hanya resolusinya.
+  await Promise.allSettled(qualities.map(async(q)=>{
+    const first=(q.serverList||[])[0]; if(!first?.serverId) return;
+    const path=source==='otakudesu'?`/anime/server/${enc(first.serverId)}`:`/anime/samehadaku/server/${enc(first.serverId)}`;
+    const j=await request(path); const url=j.data?.url||j.url;
+    if(url) raw.push({name:first.title||'Server',url,type:'embed',quality:q.title});
+  }));
+  return raw;
+}
+async function sourceStream(source, epSlug) {
+  if (source==='otakudesu' || source==='samehadaku') {
+    const path=source==='otakudesu'?`/anime/episode/${enc(epSlug)}`:`/anime/samehadaku/episode/${enc(epSlug)}`;
+    const j=await request(path); const d=j.data||{};
+    return { servers:buildServers(await qualityServers(source,d),source), downloads:[],
+      episode:{id:`${source}~${epSlug}`,index:epNum(d.title),title:cleanText(d.title)||'Episode'},
+      episodePrev:d.prevEpisode?.episodeId?{id:`${source}~${d.prevEpisode.episodeId}`}:null,
+      episodeNext:d.nextEpisode?.episodeId?{id:`${source}~${d.nextEpisode.episodeId}`}:null,
+      animeSlug:d.animeId?`${source}~${d.animeId}`:null, animeTitle:null, episodeList:[], route:activeRoute };
+  }
+  if (source==='donghua') {
+    const j=await request(`/anime/donghua/episode/${enc(epSlug)}`);
+    const raw=(j.streaming?.servers||[]).map(s=>({name:s.name,url:s.url,type:'embed',quality:null}));
+    return { servers:buildServers(raw,source), downloads:[], episode:{id:`donghua~${epSlug}`,index:epNum(j.episode),title:cleanText(j.episode)||'Episode'},
+      episodePrev:null,episodeNext:null,animeSlug:j.donghua_details?.slug?`donghua~${j.donghua_details.slug}`:null,animeTitle:j.donghua_details?.title||null,episodeList:[],route:activeRoute };
+  }
+  if (source==='donghub') {
+    const j=await request(`/anime/donghub/episode/${enc(epSlug)}`); const d=j.data||{};
+    const raw=(d.streams||[]).map(s=>({name:s.server,url:s.url,type:'embed',quality:null}));
+    return { servers:buildServers(raw,source), downloads:[], episode:{id:`donghub~${epSlug}`,index:epNum(d.title),title:cleanText(d.title)||'Episode'},
+      episodePrev:d.navigation?.prev_slug?{id:`donghub~${d.navigation.prev_slug}`}:null,
+      episodeNext:d.navigation?.next_slug?{id:`donghub~${d.navigation.next_slug}`}:null,
+      animeSlug:d.navigation?.all_slug?`donghub~${d.navigation.all_slug}`:null,animeTitle:d.anime_info?.title||null,episodeList:[],route:activeRoute };
+  }
+  if (source==='nimegami') {
+    const [slug,num]=String(epSlug).split('~');
+    const j=await request(`/anime/nimegami/detail/${enc(slug)}`);
+    const list=j.streams_by_episode?.[`Episode ${num}`]||Object.values(j.streams_by_episode||{})[Number(num)-1]||[];
+    const raw=list.map(s=>({name:s.name||'Server',url:s.url,type:'embed',quality:s.resolution||null}));
+    return { servers:buildServers(raw,source), downloads:[], episode:{id:`nimegami~${epSlug}`,index:String(num),title:`Episode ${num}`},
+      episodePrev:null,episodeNext:null,animeSlug:`nimegami~${slug}`,animeTitle:j.detail?.title||null,episodeList:[],route:activeRoute };
+  }
+  throw new Error('Sumber belum didukung');
+}
+
 /* ---------- Data bersama (satu request untuk banyak halaman) ---------- */
 
 const filterListRaw = () => swr('animeFilterList', MAX_STALE, async () => {
@@ -467,15 +637,27 @@ const producers = {
   async animeSearch({ q = '', genre = '', sort = 'views', page = 0 } = {}) {
     const p = page + 1;
     if (q) {
-      const json = await request(`${ANIME}/search${qs({ q, page: p })}`);
-      let items = mapList(json.data, normalizeAnime);
+      const [primary, others] = await Promise.all([
+        request(`${ANIME}/search${qs({ q, page: p })}`).then((json)=>mapList(json.data, normalizeAnime).map(a=>({...a,source:'animekompi',sourceSlug:a.id,sources:[{source:'animekompi',slug:a.id}]}))).catch(()=>[]),
+        page===0 ? searchAllSources(q) : Promise.resolve([]),
+      ]);
+      let items = mergeItems([primary, others]);
+      const needle=titleKey(q);
+      items.sort((a,b)=>{const r=(x)=>titleKey(x.title)===needle?0:titleKey(x.title).startsWith(needle)?1:2;return r(a)-r(b);});
       if (genre) items = items.filter((a) => a.genres.some((g) => g.toLowerCase().replace(/\s+/g, '-') === genre));
       return items;
     }
     if (genre) return producers.animeByGenre(genre, page);
     const order = { views: 'popular', favorites: 'score', latest: 'update', title: 'title_az' }[sort] || sort || 'views';
     const json = await request(`${ANIME}/order/${enc(order)}?page=${p}`);
-    return mapList(json.data, normalizeAnime);
+    const primary = mapList(json.data, normalizeAnime).map(a=>({...a,source:'animekompi',sourceSlug:a.id,sources:[{source:'animekompi',slug:a.id}]}));
+    if (page>0) return primary;
+    const extra = await Promise.allSettled([
+      request('/anime/ongoing-anime').then(j=>(j.data?.animeList||[]).map(r=>srcItem('otakudesu',r.animeId,r))),
+      request('/anime/samehadaku/home').then(j=>(j.data?.recent?.animeList||[]).map(r=>srcItem('samehadaku',r.animeId,r))),
+      request('/anime/donghub/home').then(j=>(j.data?.slider||[]).map(r=>srcItem('donghub',r.slug,r))),
+    ]);
+    return mergeItems([primary, ...extra.map(r=>r.status==='fulfilled'?r.value:[]) ]);
   },
 
   async animeByGenre(id, page = 0) {
@@ -504,6 +686,7 @@ const producers = {
   },
 
   async animeDetail(id) {
+    if (String(id).includes('~')) { const [source,...rest]=String(id).split('~'); return sourceDetail(source, rest.join('~')); }
     const raw = await animeDetailRaw(id);
     const anime = normalizeAnime({ ...raw, slug: cleanSlug(raw.slug) || cleanSlug(id) }, { full: true });
     const all = (Array.isArray(raw.episodes) ? raw.episodes : []).map(normalizeEpisode).filter(Boolean);
@@ -526,80 +709,17 @@ const producers = {
   },
 
   async animeStream(episodeSlug) {
+    if (String(episodeSlug).includes('~')) { const [source,...rest]=String(episodeSlug).split('~'); return sourceStream(source, rest.join('~')); }
     const json = await request(`${ANIME}/episode/${enc(cleanSlug(episodeSlug))}`);
     const data = json.data || {};
     const rawServers = [
-      ...(Array.isArray(data.mirrors) ? data.mirrors.map((m) => ({
-        name: m.name || m.server || 'Server', url: m.url, type: m.type, quality: m.quality || null,
-      })) : []),
-      ...(Array.isArray(data.sources) ? data.sources.map((s) => ({
-        name: s.label || 'Server', url: s.url, type: s.kind, quality: s.quality || null,
-      })) : []),
+      ...(Array.isArray(data.mirrors) ? data.mirrors.map((m) => ({ name: m.name || m.server || 'Server', url: m.url, type: m.type, quality: m.quality || null })) : []),
+      ...(Array.isArray(data.sources) ? data.sources.map((s) => ({ name: s.label || 'Server', url: s.url, type: s.kind, quality: s.quality || null })) : []),
     ];
     if (data.default_iframe && !rawServers.some((s) => s.url === data.default_iframe)) {
       rawServers.unshift({ name: 'Server Utama', url: data.default_iframe, type: 'embed', quality: null });
     }
-    const RESOLVABLE_HOSTS = ['blogger.com', 'mp4upload.com', 'minochinos.com', 'callistanise.com', 'novaplayer.top', 'short.icu', 'mecdn.website'];
-    const hostOf = (u) => { try { return new URL(u).hostname.toLowerCase(); } catch { return ''; } };
-    const isResolvable = (u) => RESOLVABLE_HOSTS.some((h) => hostOf(u) === h || hostOf(u).endsWith(`.${h}`));
-    const seen = new Set();
-    const unique = rawServers.filter((srv) => srv.url && !seen.has(srv.url) && seen.add(srv.url));
-    // Mirror Pixel HD versi animekompi/stream (terbukti 502) dibuang bila
-    // ada Pixel direct pixeldrain dengan nama sama.
-    const directNames = new Set(unique
-      .filter((srv) => srv.type === 'direct' || /pixeldrain\.com\/api\/file\//i.test(srv.url))
-      .map((srv) => srv.name.toLowerCase()));
-    const servers = [];
-    unique.forEach((srv, i) => {
-      const host = hostOf(srv.url);
-      const isPixelDirect = /pixeldrain\.com\/api\/file\//i.test(srv.url);
-      const isFile = /\.(mp4|m3u8)(\?|$)/i.test(srv.url);
-      if (!isPixelDirect && directNames.has(srv.name.toLowerCase()) && host.endsWith('animekompi.sbs')) return;
-      const base = {
-        key: `${srv.name}-${i}`,
-        serverId: null,
-        name: srv.name,
-        quality: srv.quality || null,
-        rawUrl: null,
-        downloadUrl: null,
-        expiresAt: null,
-      };
-      if (isPixelDirect || isFile || (srv.type === 'direct' && !isResolvable(srv.url))) {
-        // Pixel direct terbukti sering macet di awal putar: diturunkan di
-        // bawah server custom yang terbukti berputar (GDrive/Mp4upload).
-        servers.push({ ...base, type: 'direct', custom: true, priority: isPixelDirect ? 5 : 2, url: srv.url });
-        return;
-      }
-      if (isResolvable(srv.url)) {
-        // Custom player lewat resolver (same-origin di web, absolut
-        // via VITE_RESOLVER_BASE_URL di APK); embed asli tetap
-        // disimpan sebagai server cadangan terpisah di urutan terakhir.
-        servers.push({
-          ...base,
-          type: 'direct',
-          custom: true,
-          resolved: true,
-          // mecdn (Premium donghua) HLS: tanpa hint ini src /api/resolve
-          // tidak mengandung .m3u8 sehingga browser gagal memutarnya.
-          hlsHint: /minochinos|callistanise|novaplayer|short\.icu|mecdn\.website/.test(host),
-          priority: /blogger/.test(host) ? 0 : /mp4upload|mecdn/.test(host) ? 1 : 3,
-          url: `${RESOLVER_BASE_URL}/api/resolve?url=${encodeURIComponent(srv.url)}`,
-          embedUrl: srv.url,
-        });
-        servers.push({
-          ...base,
-          key: `${srv.name}-embed-${i}`,
-          name: `${srv.name} (cadangan)`,
-          type: 'embed',
-          custom: false,
-          priority: 9,
-          url: srv.url,
-        });
-        return;
-      }
-      servers.push({ ...base, type: 'embed', custom: false, priority: 9, url: srv.url });
-    });
-    servers.sort((a, b) => a.priority - b.priority);
+    const servers = buildServers(rawServers, 'animekompi');
     const downloads = (Array.isArray(data.downloads) ? data.downloads : []).flatMap((d) =>
       (Array.isArray(d.links) ? d.links : []).map((l) => ({
         name: l.server || 'Download',
@@ -629,6 +749,27 @@ const producers = {
       servers,
       downloads,
     };
+  },
+
+
+  // Server tambahan dari sumber lain untuk judul+nomor episode yang
+  // sama, dimuat malas di Watch dan digabung diam-diam ke pool.
+  async animeExtraServers(title, episodeIndex) {
+    if (!title || !episodeIndex) return [];
+    const key=titleKey(title); const num=String(parseFloat(episodeIndex));
+    const found = await searchAllSources(title).catch(()=>[]);
+    const matches = found.filter((i)=>titleKey(i.title)===key && ['otakudesu','samehadaku','donghua','donghub','nimegami'].includes(i.source));
+    const pools = await Promise.allSettled(matches.map(async(item)=>{
+      const detail = await sourceDetail(item.source, item.sourceSlug);
+      const ep = detail.episodes.find((e)=>String(parseFloat(e.index))===num);
+      if (!ep) return [];
+      const stream = await sourceStream(item.source, ep.sourceEpisodeSlug);
+      return stream.servers;
+    }));
+    const all = pools.flatMap(r=>r.status==='fulfilled'?r.value:[]);
+    const seen=new Set();
+    return all.filter(srv=>{const k=srv.embedUrl||srv.url; return !seen.has(k)&&seen.add(k);})
+      .sort((a,b)=>a.priority-b.priority);
   },
 
   /* ---------------- Endpoint Komik ---------------- */
@@ -761,6 +902,7 @@ const CACHE_RULES = {
   animeDetail: { ttl: 10 * 60 * 1000 },
   animeEpisodes: { ttl: 10 * 60 * 1000 },
   animeStream: { ttl: 10 * 60 * 1000, persist: false, maxStale: 10 * 60 * 1000 },
+  animeExtraServers: { ttl: 10 * 60 * 1000, persist: false, maxStale: 10 * 60 * 1000 },
   comicList: { ttl: 10 * 60 * 1000 },
   comicLatest: { ttl: 10 * 60 * 1000 },
   comicHot: { ttl: 30 * 60 * 1000 },

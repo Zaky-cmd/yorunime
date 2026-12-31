@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   Bookmark, BookmarkCheck, ChevronLeft, Download, ListVideo, MonitorPlay,
-  Play, RectangleHorizontal, Server, SkipBack, SkipForward, ToggleLeft, ToggleRight,
+  Play, RectangleHorizontal, SkipBack, SkipForward, ToggleLeft, ToggleRight,
 } from 'lucide-react';
 import { api, cacheKey, peekCache } from '../services/api';
 import { useApi } from '../hooks/useApi';
@@ -26,6 +26,11 @@ export default function Watch() {
   const fatalRef = useRef(0);
   const [theater, setTheater] = useState(false);
   const [embedStarted, setEmbedStarted] = useState(false);
+  const [extraServers, setExtraServers] = useState([]);
+  const [hlsLevels, setHlsLevels] = useState([]);
+  const [selectedQuality, setSelectedQuality] = useState(() => settings.quality || 'Otomatis');
+  const triedRef = useRef(new Set());
+  const playedRef = useRef(false);
   const playerRef = useRef(null);
   const resumeRef = useRef(0);
 
@@ -44,7 +49,11 @@ export default function Watch() {
     ? episodes[currentIndex + 1]
     : streamData?.episodeNext || null;
 
-  const servers = streamData?.servers || [];
+  const servers = useMemo(() => {
+    const seen = new Set(); const all = [...(streamData?.servers || []), ...extraServers];
+    return all.filter((srv) => { const k = srv.embedUrl || srv.url; return !seen.has(k) && seen.add(k); })
+      .sort((a, b) => (a.custom === b.custom ? a.priority - b.priority : a.custom ? -1 : 1));
+  }, [streamData, extraServers]);
   const downloads = streamData?.downloads || [];
   const pickDefaultServer = () => {
     if (!servers.length) return null;
@@ -55,9 +64,9 @@ export default function Watch() {
       const remembered = lastName && servers.find((srv) => srv.custom && srv.name === lastName);
       if (remembered) return remembered;
     } catch { /* abaikan */ }
-    const pref = settings.quality;
-    if (pref) {
-      const byPref = servers.find((srv) => srv.quality === pref);
+    if (selectedQuality && selectedQuality !== 'Otomatis') {
+      const byPref = servers.find((srv) => srv.custom && srv.quality === selectedQuality)
+        || servers.find((srv) => srv.quality === selectedQuality);
       if (byPref) return byPref;
     }
     // Server diurutkan api.js berdasarkan keberhasilan nyata
@@ -70,8 +79,36 @@ export default function Watch() {
     setServerKey(null);
     setVideoFailed(false);
     setEmbedStarted(false);
+    setExtraServers([]);
+    setHlsLevels([]);
+    triedRef.current = new Set();
+    playedRef.current = false;
     fatalRef.current = 0;
   }, [episodeId]);
+
+  // Pool server sumber lain (Otakudesu/Samehadaku/Donghua/Donghub/
+  // Nimegami) dimuat malas dan digabung diam-diam; pengguna hanya
+  // melihat pilihan resolusi.
+  useEffect(() => {
+    if (!anime?.title || !current?.index) return undefined;
+    let alive = true;
+    const t = setTimeout(() => {
+      api.animeExtraServers(anime.title, current.index)
+        .then((list) => { if (alive && list?.length) setExtraServers(list); })
+        .catch(() => {});
+    }, 1200);
+    return () => { alive = false; clearTimeout(t); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [anime?.title, current?.index, episodeId]);
+
+  // Startup timeout: jalur yang menggantung sebelum frame pertama
+  // dinyatakan gagal dan pindah jalur berikutnya diam-diam.
+  useEffect(() => {
+    if (!activeServer || activeServer.type === 'embed' || playedRef.current) return undefined;
+    const t = setTimeout(() => { if (!playedRef.current) handleVideoFatalRef.current?.(); }, 25000);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeServer?.key]);
 
   useEffect(() => { setEmbedStarted(false); }, [serverKey]);
 
@@ -79,17 +116,19 @@ export default function Watch() {
 
   // Video direct error: pindah ke server berikutnya, baru error natural.
   const handleVideoFatal = useCallback(() => {
-    const idx = servers.findIndex((srv) => srv.key === activeServer?.key);
-    const nextServer = servers[idx + 1];
-    if (nextServer && fatalRef.current < 3) {
+    if (activeServer) triedRef.current.add(activeServer.key);
+    const nextServer = servers.find((srv) => !triedRef.current.has(srv.key));
+    if (nextServer && fatalRef.current < 8) {
       fatalRef.current += 1;
       resumeRef.current = playerRef.current?.getTime() || resumeRef.current;
-      showToast(`Server ${activeServer?.name || ''} macet, nyoba ${nextServer.name}…`);
+      if (nextServer.type === 'embed') setEmbedStarted(true);
       setServerKey(nextServer.key);
       return;
     }
     setVideoFailed(true);
-  }, [servers, activeServer, showToast]);
+  }, [servers, activeServer]);
+  const handleVideoFatalRef = useRef(null);
+  handleVideoFatalRef.current = handleVideoFatal;
 
   // Posisi terakhir untuk resume
   useEffect(() => {
@@ -167,7 +206,7 @@ export default function Watch() {
               className="h-full w-full border-0"
             />
           ) : (
-            <button onClick={() => setEmbedStarted(true)} aria-label="Putar dari server cadangan"
+            <button onClick={() => setEmbedStarted(true)} aria-label="Putar video"
               className="group absolute inset-0 block h-full w-full text-left">
               <PosterImage src={[anime?.cover, anime?.poster]} alt={anime?.title || ''} width={960}
                 className="absolute inset-0 h-full w-full object-cover opacity-70" />
@@ -180,14 +219,11 @@ export default function Watch() {
                   {anime?.title}{current ? ` — ${current.title}` : ''}
                 </span>
                 <span className="max-w-md text-xs text-zinc-400">
-                  Server ini hanya tersedia sebagai embed cadangan, jadi Skip Opening & resume tidak tersedia di sini.
+                  Ketuk untuk mulai memutar. Skip Opening & resume mungkin tidak tersedia di jalur ini.
                 </span>
               </span>
             </button>
           )}
-          <span className="pointer-events-none absolute bottom-3 left-3 z-10 max-w-[80%] truncate rounded-full bg-black/70 px-3 py-1 text-[11px] font-bold text-zinc-200">
-            Server cadangan (embed)
-          </span>
         </div>
       ) : (
         <VideoPlayer
@@ -209,7 +245,11 @@ export default function Watch() {
           autoSkipOpening={Boolean(settings.autoSkipOpening)}
           initialSpeed={settings.playbackSpeed || 1}
           onSpeedChange={(val) => updateSettings({ playbackSpeed: val })}
+          onLevels={setHlsLevels}
+          selectedHeight={selectedQuality === 'Otomatis' ? 0 : parseInt(selectedQuality, 10) || 0}
           onPlaying={() => {
+            playedRef.current = true;
+            fatalRef.current = 0;
             try { localStorage.setItem('yorunime-last-server', activeServer.name); } catch { /* abaikan */ }
           }}
           onSkipOpening={() => showToast('Opening diskip, gas nonton!')}
@@ -260,49 +300,63 @@ export default function Watch() {
 
         {videoFailed && (
           <div className="mt-6">
-            <ErrorState onRetry={() => { fatalRef.current = 0; setVideoFailed(false); setPlayNonce((n) => n + 1); }}
-              message="Videonyanya belum bisa diputar dari jaringan ini. Coba lagi, atau ganti server di bawah." />
+            <ErrorState onRetry={() => { fatalRef.current = 0; triedRef.current = new Set(); playedRef.current = false; setServerKey(null); setVideoFailed(false); setPlayNonce((n) => n + 1); }}
+              message="Videonyanya belum bisa diputar dari jaringan ini. Coba lagi bentar ya." />
           </div>
         )}
 
         {!stream.loading && servers.length === 0 && (
           <div className="mt-6">
             <ErrorState onRetry={stream.retry}
-              message="Server videonya belum tersedia buat episode ini. Coba lagi bentar ya." />
+              message="Video episode ini belum tersedia. Coba lagi bentar ya." />
           </div>
         )}
 
-        {servers.length > 0 && (
+        {servers.length > 0 && (() => {
+          const qualities = [...new Set([
+            ...servers.map((srv) => srv.quality).filter(Boolean),
+            ...hlsLevels.map((h) => `${h}p`),
+            ...downloads.map((d) => d.quality).filter(Boolean),
+          ])].sort((a, b) => parseInt(b) - parseInt(a));
+          const options = ['Otomatis', ...qualities];
+          return (
           <section className="glass mt-6 rounded-3xl p-4 sm:p-5">
             <h2 className="flex items-center gap-2 text-sm font-extrabold uppercase tracking-wide text-zinc-300">
-              <Server className="h-4 w-4 text-electric" /> Server & Kualitas
+              <MonitorPlay className="h-4 w-4 text-electric" /> Resolusi
             </h2>
-            {[
-              { title: 'Custom Player YORUNIME', items: servers.filter((srv) => srv.custom) },
-              { title: 'Server Cadangan (Embed)', items: servers.filter((srv) => !srv.custom) },
-            ].filter((g) => g.items.length).map((group) => (
-              <div key={group.title} className="mt-4 first:mt-3">
-                <p className="text-xs font-bold uppercase tracking-wide text-zinc-500">{group.title}</p>
-                <div className="mt-2 flex flex-wrap gap-2">
-                  {group.items.map((s) => (
-                    <button key={s.key} onClick={() => { resumeRef.current = playerRef.current?.getTime() || resumeRef.current; setServerKey(s.key); setVideoFailed(false); fatalRef.current = 0; }} aria-pressed={activeServer?.key === s.key}
-                      className={`rounded-full px-4 py-2 text-sm font-semibold transition active:scale-95 ${
-                        activeServer?.key === s.key
-                          ? 'bg-violet2 text-white shadow-glow'
-                          : 'border border-white/[0.09] bg-white/[0.03] text-zinc-300 hover:border-violet2/50 hover:text-white'
-                      }`}>
-                      {s.name}{s.quality ? ` • ${s.quality}` : ''}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            ))}
-            <p className="mt-3 flex items-center gap-1.5 text-xs text-zinc-500">
-              <MonitorPlay className="h-3.5 w-3.5" />
-              Custom player jadi pilihan utama; embed hanya cadangan. Shortcut: spasi putar/jeda, ←/→ lompat 10 detik, S skip opening, F layar penuh, N episode berikutnya.
+            <div className="mt-3 flex flex-wrap gap-2">
+              {options.map((q) => (
+                <button key={q} aria-pressed={selectedQuality === q}
+                  onClick={() => {
+                    setSelectedQuality(q);
+                    updateSettings({ quality: q });
+                    resumeRef.current = playerRef.current?.getTime() || resumeRef.current;
+                    if (q !== 'Otomatis' && !hlsLevels.includes(parseInt(q, 10))) {
+                      const target = servers.find((srv) => srv.custom && srv.quality === q)
+                        || servers.find((srv) => srv.quality === q);
+                      if (target && target.key !== activeServer?.key) {
+                        triedRef.current.delete(target.key);
+                        playedRef.current = false;
+                        setVideoFailed(false);
+                        setServerKey(target.key);
+                      }
+                    }
+                  }}
+                  className={`rounded-full px-4 py-2 text-sm font-semibold transition active:scale-95 ${
+                    selectedQuality === q
+                      ? 'bg-violet2 text-white shadow-glow'
+                      : 'border border-white/[0.09] bg-white/[0.03] text-zinc-300 hover:border-violet2/50 hover:text-white'
+                  }`}>
+                  {q}
+                </button>
+              ))}
+            </div>
+            <p className="mt-3 text-xs text-zinc-500">
+              Kualitas menyesuaikan koneksi. Shortcut: spasi putar/jeda, ←/→ lompat 10 detik, S skip opening, F layar penuh, N episode berikutnya.
             </p>
           </section>
-        )}
+          );
+        })()}
 
         {downloads.length > 1 && (
           <section className="glass mt-4 rounded-3xl p-4 sm:p-5">
@@ -313,7 +367,7 @@ export default function Watch() {
               {downloads.slice(0, 12).map((d, i) => (
                 <a key={`${d.url}-${i}`} href={d.url} target="_blank" rel="noreferrer"
                   className="rounded-full border border-white/[0.09] bg-white/[0.03] px-4 py-2 text-sm font-semibold text-zinc-300 transition hover:border-violet2/50 hover:text-white">
-                  {d.name}{d.quality ? ` • ${d.quality}` : ''}{d.format ? ` ${d.format}` : ''}
+                  {d.quality || 'Download'}{d.format ? ` ${d.format}` : ''}
                 </a>
               ))}
             </div>

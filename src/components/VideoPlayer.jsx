@@ -13,7 +13,7 @@ const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
  * Sumber embed/iframe ditangani di halaman Watch.
  */
 const VideoPlayer = forwardRef(function VideoPlayer(
-  { src, poster, startAt = 0, onProgress, onEnded, onNext, onPrev, hasNext, hasPrev, theater, onStall, fallbackSrc, onFatalError, hlsHint = false, autoSkipOpening = false, onSkipOpening, reloadNonce = 0, initialSpeed = 1, onSpeedChange, onPlaying },
+  { src, poster, startAt = 0, onProgress, onEnded, onNext, onPrev, hasNext, hasPrev, theater, onStall, fallbackSrc, onFatalError, hlsHint = false, autoSkipOpening = false, onSkipOpening, reloadNonce = 0, initialSpeed = 1, onSpeedChange, onPlaying, onLevels, selectedHeight = 0 },
   ref,
 ) {
   const videoRef = useRef(null);
@@ -34,12 +34,23 @@ const VideoPlayer = forwardRef(function VideoPlayer(
   const [hasPlayed, setHasPlayed] = useState(false);
   const triedFallbackRef = useRef(false);
   const stallRef = useRef({ since: null, fired: false, lastTime: 0 });
+  const hlsRef = useRef(null);
+  const selectedHeightRef = useRef(selectedHeight);
+  selectedHeightRef.current = selectedHeight;
   const autoSkippedRef = useRef(false);
 
   useImperativeHandle(ref, () => ({
     seekTo: (t) => { if (videoRef.current) videoRef.current.currentTime = t; },
     getTime: () => videoRef.current?.currentTime || 0,
   }));
+
+  useEffect(() => {
+    const hls = hlsRef.current;
+    if (!hls || !hls.levels?.length) return;
+    if (!selectedHeight) { hls.currentLevel = -1; return; }
+    const idx = hls.levels.findIndex((l) => l.height === selectedHeight);
+    if (idx >= 0) hls.currentLevel = idx;
+  }, [selectedHeight]);
 
   // Muat sumber: HLS lewat hls.js (lazy), MP4 langsung.
   useEffect(() => {
@@ -53,7 +64,7 @@ const VideoPlayer = forwardRef(function VideoPlayer(
     stallRef.current = { since: Date.now(), fired: false, lastTime: 0 };
     autoSkippedRef.current = false;
     const isHls = hlsHint || /\.m3u8(\?|$)/i.test(src);
-    if (isHls && !video.canPlayType('application/vnd.apple.mpegurl')) {
+    if (isHls) { // hls.js selalu: kontrol level/resolusi + parser toleran
       import('hls.js').then(({ default: Hls }) => {
         if (cancelled) return;
         if (Hls.isSupported()) {
@@ -108,6 +119,13 @@ const VideoPlayer = forwardRef(function VideoPlayer(
             }
             onError();
           });
+          hlsRef.current = hls;
+          hls.on(Hls.Events.MANIFEST_PARSED, (_, data) => {
+            const levels = (data?.levels || hls.levels || []).map((l) => l.height).filter(Boolean);
+            onLevels?.([...new Set(levels)].sort((a,b)=>a-b));
+            const want = selectedHeightRef.current;
+            if (want) { const idx = (hls.levels||[]).findIndex((l)=>l.height===want); if (idx>=0) hls.currentLevel = idx; }
+          });
           hls.loadSource(src);
           hls.attachMedia(video);
         } else {
@@ -147,6 +165,7 @@ const VideoPlayer = forwardRef(function VideoPlayer(
       video.removeEventListener('loadedmetadata', onLoaded);
       video.removeEventListener('error', onError, true);
       if (hls) hls.destroy();
+      hlsRef.current = null;
       // Jangan removeAttribute/load di sini: cleanup ini juga jalan saat
       // ganti server, dan mengosongkan src membuat frame hitam. Elemen
       // video yang sama dipakai ulang, frame terakhir tetap tampil
@@ -313,7 +332,7 @@ const VideoPlayer = forwardRef(function VideoPlayer(
       {failed && (
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/70 px-6 text-center">
           <p className="font-bold text-white">Yah, videonya belum bisa diputar</p>
-          <p className="max-w-sm text-sm text-zinc-400">Lagi kucoba jalur lain, atau ganti kualitas/server di bawah ya.</p>
+          <p className="max-w-sm text-sm text-zinc-400">Lagi kucoba jalur lain, atau coba lagi ya.</p>
         </div>
       )}
 

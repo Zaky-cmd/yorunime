@@ -14,9 +14,17 @@ const EMBED_HOSTS = [
   'novaplayer.top',
   'short.icu',
   // Donghua: Premium (vip69.mecdn.website, JWPlayer HLS ter-obfuscate).
-  // OK.ru tidak dimasukkan: halaman embed-nya tidak memuat file media
-  // yang bisa diekstrak, jadi tetap embed cadangan.
   'mecdn.website',
+  // Dailymotion: manifest diambil dari endpoint metadata player resmi;
+  // OK.ru: sebagian video memuat hlsManifest di data-options (yang
+  // videonya sudah dihapus tetap gagal jujur -> fallback berikutnya).
+  'dailymotion.com',
+  'ok.ru',
+  // Host embed sumber lain (Donghua/Otakudesu/Samehadaku): keluarga
+  // VidHide/StreamWish dan sejenisnya memuat m3u8 di halaman embed.
+  'rpmplay.me','morencius.com','abyssplayer.com','hgcloud.to','rubyvidhub.com',
+  'desustream.net','vidhide.fun','vidhidepre.com','streamwish.to','filemoon.sx',
+  'doodstream.com','voe.sx','mixdrop.co','uqload.io','fembed.com','netu.tv',
 ];
 
 // Halaman Premium menyembunyikan setup JWPlayer dalam JS ter-pack
@@ -93,6 +101,9 @@ function extractMedia(html, embedUrl) {
   for (const m of text.matchAll(/https?:\/\/[^\s"'<>\\]+\.(?:m3u8|mp4)(?:\?[^\s"'<>\\]*)?/gi)) {
     push(m[0].replace(/["\],]+$/, ''), /\.m3u8/i.test(m[0]) ? 16 : 26);
   }
+  for (const m of text.matchAll(/(?:hlsManifest|hls|manifest|playlist|videoUrl|streamUrl)\s*[:=]\s*["']([^"']+)["']/gi)) {
+    push(m[1], 14);
+  }
   return found.sort((a, b) => a.score - b.score).map((f) => f.url);
 }
 
@@ -148,26 +159,48 @@ async function pipeMedia(req, res, mediaUrl, { referer, cookie } = {}) {
 
     if (isPlaylist && req.method !== 'HEAD') {
       const playlist = await upstream.text();
-      const rewritten = playlist.split('\n').map((line) => {
-        const trimmed = line.trim();
-        if (!trimmed) return line;
-        const rewrite = (raw) => {
-          try {
-            const abs = new URL(raw, mediaUrl);
-            if (!isPublicHttps(abs)) return raw;
-            const params = new URLSearchParams({
-              media: abs.href,
-              hlsHost: mediaUrl.hostname,
-              ref: new URL(referer).origin + '/',
-            });
-            return `/api/resolve?${params.toString()}`;
-          } catch { return raw; }
-        };
-        if (trimmed.startsWith('#')) {
-          return line.replace(/URI="([^"]+)"/g, (_, uri) => `URI="${rewrite(uri)}"`);
+      const rewrite = (raw) => {
+        try {
+          const abs = new URL(raw, mediaUrl);
+          if (!isPublicHttps(abs)) return raw;
+          const params = new URLSearchParams({
+            media: abs.href,
+            hlsHost: mediaUrl.hostname,
+            ref: new URL(referer).origin + '/',
+          });
+          return `/api/resolve?${params.toString()}`;
+        } catch { return raw; }
+      };
+      // Sanitasi master playlist: upstream donghua Premium kadang
+      // mendeklarasikan varian (360/720/1080p) dengan baris URI KOSONG
+      // (kasus Under the Gate Ep.1: hanya 480p yang ber-URI). Parser
+      // HLS native menolaknya dan hls.js membuat level hantu, jadi
+      // varian tanpa URI valid dibuang, sisanya diteruskan apa adanya.
+      const lines = playlist.split('\n');
+      const out = [];
+      for (let i = 0; i < lines.length; i += 1) {
+        const trimmed = lines[i].trim();
+        if (trimmed.startsWith('#EXT-X-STREAM-INF')) {
+          let j = i + 1;
+          while (j < lines.length && !lines[j].trim()) j += 1;
+          const uri = j < lines.length ? lines[j].trim() : '';
+          let valid = false;
+          if (uri && !uri.startsWith('#')) {
+            try { valid = isPublicHttps(new URL(uri, mediaUrl)); } catch { valid = false; }
+          }
+          if (!valid) { i = j - 1; continue; }
+          out.push(lines[i], rewrite(uri));
+          i = j;
+          continue;
         }
-        return rewrite(trimmed);
-      }).join('\n');
+        if (!trimmed) { out.push(lines[i]); continue; }
+        if (trimmed.startsWith('#')) {
+          out.push(lines[i].replace(/URI="([^"]+)"/g, (_, uri) => `URI="${rewrite(uri)}"`));
+          continue;
+        }
+        out.push(rewrite(trimmed));
+      }
+      const rewritten = out.join('\n');
       res.status(200);
       res.setHeader('Content-Type', 'application/vnd.apple.mpegurl');
       res.setHeader('Cache-Control', 'no-store');
@@ -241,7 +274,7 @@ async function handleResolve(req, res) {
     // (*.rumble.cloud, file .tar?r_file=media-N.ts), jadi host segmen
     // boleh beda dari host playlist asalkan masih di allowlist CDN ini
     // dan playlist asalnya dari host embed yang dikenal.
-    const SEGMENT_HOSTS = ['rumble.cloud', 'mecdn.website'];
+    const SEGMENT_HOSTS = ['rumble.cloud', 'mecdn.website', 'dmcdn.net', 'dailymotion.com', 'okcdn.ru', 'mycdn.me'];
     const mediaHost = media.hostname.toLowerCase();
     const hostOk = (mediaHost === hlsHost && hostAllowed(hlsHost, [...EMBED_HOSTS, ...SEGMENT_HOSTS]))
       || (hostAllowed(mediaHost, SEGMENT_HOSTS) && hostAllowed(hlsHost, EMBED_HOSTS));
@@ -262,6 +295,34 @@ async function handleResolve(req, res) {
   if (!isPublicHttps(embed) || !hostAllowed(embed.hostname, EMBED_HOSTS)) {
     res.status(400).send('Server ini tidak didukung custom player.');
     return;
+  }
+
+  // Dailymotion: halaman embed tidak memuat manifest; endpoint metadata
+  // player resmi memberi URL HLS (qualities.auto). Manifest kadang 403
+  // dari IP datacenter — bila begitu pipeMedia gagal dan frontend
+  // pindah jalur berikutnya diam-diam.
+  if (hostAllowed(embed.hostname, ['dailymotion.com'])) {
+    const videoId = embed.searchParams.get('video')
+      || (embed.pathname.match(/\/(?:embed\/)?video\/([a-z0-9]+)/i) || [])[1];
+    if (!videoId) { res.status(400).send('ID video tidak valid.'); return; }
+    try {
+      const meta = await fetchWithTimeout(`https://www.dailymotion.com/player/metadata/video/${encodeURIComponent(videoId)}`, {
+        headers: { 'User-Agent': UA, Accept: 'application/json', Referer: 'https://geo.dailymotion.com/' },
+      }, 15000);
+      const json = meta.ok ? await meta.json() : null;
+      const manifest = json?.qualities?.auto?.[0]?.url;
+      if (debug) {
+        res.status(200).json({ ok: Boolean(manifest), stage: 'dailymotion-metadata', status: meta.status });
+        return;
+      }
+      if (!manifest) { res.status(502).send('File video belum ketemu.'); return; }
+      const result = await pipeMedia(req, res, new URL(manifest), { referer: 'https://geo.dailymotion.com/' });
+      if (result !== true) res.status(502).send('Videonyanya belum bisa diputar dari jalur ini.');
+      return;
+    } catch {
+      res.status(502).send('Server videonya lagi nggak bisa dihubungi.');
+      return;
+    }
   }
 
   let page;

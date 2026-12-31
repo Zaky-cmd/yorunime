@@ -6,7 +6,7 @@
  * - Navigasi: network-first, fallback shell cache saat offline.
  * Video embed/direct dari server pihak ketiga tidak di-cache.
  */
-const VERSION = 'v18-sanka';
+const VERSION = 'v19-multisource';
 const IMG_CACHE = `yorunime-img-${VERSION}`;
 const ASSET_CACHE = `yorunime-assets-${VERSION}`;
 const API_CACHE = `yorunime-api-${VERSION}`;
