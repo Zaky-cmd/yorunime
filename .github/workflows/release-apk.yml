@@ -1,0 +1,70 @@
+name: Rilis APK YORUNIME
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "src/**"
+      - "api/**"
+      - "public/**"
+      - "index.html"
+      - "package.json"
+      - "package-lock.json"
+      - "android-app/**"
+      - ".github/workflows/release-apk.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-apk
+  cancel-in-progress: false
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Siapkan Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Siapkan JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Install dependensi web
+        run: npm ci
+
+      - name: Pasang Android SDK platform 34 + build-tools 34.0.0
+        run: |
+          yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" \
+            "platforms;android-34" "build-tools;34.0.0" >/dev/null
+          echo "ANDROID_HOME=$ANDROID_SDK_ROOT" >> "$GITHUB_ENV"
+
+      - name: Bangun APK
+        run: |
+          chmod +x android-app/build-apk.sh
+          ./android-app/build-apk.sh "$GITHUB_WORKSPACE/yorunime.apk"
+          ls -lh yorunime.apk
+
+      - name: Terbitkan ke GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v1.0"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" yorunime.apk --clobber
+          else
+            gh release create "$TAG" yorunime.apk \
+              --title "YORUNIME APK" \
+              --notes "APK YORUNIME untuk Android 7.0 ke atas. Download yorunime.apk, tap file-nya, izinkan install dari sumber tidak dikenal bila diminta, dan pilih Tetap install bila Play Protect memperingatkan. Versi web: https://yorunime-self.vercel.app"
+          fi
+          echo "Download: https://github.com/${{ github.repository }}/releases/latest/download/yorunime.apk"
