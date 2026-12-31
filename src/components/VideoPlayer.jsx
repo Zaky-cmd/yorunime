@@ -57,8 +57,57 @@ const VideoPlayer = forwardRef(function VideoPlayer(
       import('hls.js').then(({ default: Hls }) => {
         if (cancelled) return;
         if (Hls.isSupported()) {
-          hls = new Hls({ enableWorker: true });
-          hls.on(Hls.Events.ERROR, (_, data) => { if (data?.fatal) onError(); });
+          hls = new Hls({
+            // Worker transmux dimatikan: di Android WebView/APK worker
+            // hls.js bisa gagal diam-diam dan video tidak pernah mulai.
+            enableWorker: false,
+            // Mulai dari level terendah (360p) supaya segmen pertama
+            // cepat turun lewat resolver, lalu naik adaptif; jangan
+            // ambil level di atas ukuran player di layar HP.
+            startLevel: 0,
+            capLevelToPlayerSize: true,
+            // Segmen donghua 10-14 detik ~1MB: buffer ~30 detik cukup
+            // tanpa menumpuk unduhan besar di HP.
+            maxBufferLength: 30,
+            maxMaxBufferLength: 60,
+            backBufferLength: 30,
+            // Retry wajar untuk manifest/level/segmen yang lambat
+            // lewat function resolver sebelum dinyatakan fatal.
+            manifestLoadingMaxRetry: 3,
+            manifestLoadingRetryDelay: 1000,
+            levelLoadingMaxRetry: 4,
+            levelLoadingRetryDelay: 1000,
+            fragLoadingMaxRetry: 4,
+            fragLoadingRetryDelay: 1000,
+            fragLoadingTimeOut: 30000,
+          });
+          // Error fatal tidak langsung ganti server/embed: pulihkan
+          // dulu beberapa kali (jaringan: lanjut muat; media: recover
+          // decoder). Penghitung direset tiap segmen berhasil dimuat,
+          // jadi batasnya per insiden, bukan per episode. Baru kalau
+          // pemulihan habis, serahkan ke onError/onFatalError.
+          let networkRecoveries = 0;
+          let mediaRecoveries = 0;
+          hls.on(Hls.Events.FRAG_LOADED, () => {
+            networkRecoveries = 0;
+            mediaRecoveries = 0;
+          });
+          hls.on(Hls.Events.ERROR, (_, data) => {
+            if (!data?.fatal || cancelled) return;
+            if (data.type === Hls.ErrorTypes.NETWORK_ERROR && networkRecoveries < 3) {
+              networkRecoveries += 1;
+              setWaiting(true);
+              hls.startLoad();
+              return;
+            }
+            if (data.type === Hls.ErrorTypes.MEDIA_ERROR && mediaRecoveries < 2) {
+              mediaRecoveries += 1;
+              setWaiting(true);
+              hls.recoverMediaError();
+              return;
+            }
+            onError();
+          });
           hls.loadSource(src);
           hls.attachMedia(video);
         } else {

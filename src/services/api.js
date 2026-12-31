@@ -1,4 +1,4 @@
-import { API_BASE_URL } from '../config';
+import { API_BASE_URL, RESOLVER_BASE_URL } from '../config';
 import { cleanText, ratingLabel, statusLabel } from '../utils/format';
 
 /**
@@ -571,7 +571,8 @@ const producers = {
         return;
       }
       if (isResolvable(srv.url)) {
-        // Custom player lewat resolver same-origin; embed asli tetap
+        // Custom player lewat resolver (same-origin di web, absolut
+        // via VITE_RESOLVER_BASE_URL di APK); embed asli tetap
         // disimpan sebagai server cadangan terpisah di urutan terakhir.
         servers.push({
           ...base,
@@ -582,7 +583,7 @@ const producers = {
           // tidak mengandung .m3u8 sehingga browser gagal memutarnya.
           hlsHint: /minochinos|callistanise|novaplayer|short\.icu|mecdn\.website/.test(host),
           priority: /blogger/.test(host) ? 0 : /mp4upload|mecdn/.test(host) ? 1 : 3,
-          url: `/api/resolve?url=${encodeURIComponent(srv.url)}`,
+          url: `${RESOLVER_BASE_URL}/api/resolve?url=${encodeURIComponent(srv.url)}`,
           embedUrl: srv.url,
         });
         servers.push({

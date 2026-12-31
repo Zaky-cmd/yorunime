@@ -198,7 +198,33 @@ async function pipeMedia(req, res, mediaUrl, { referer, cookie } = {}) {
   return { ok: false, status: lastStatus };
 }
 
+// CORS di semua respons (termasuk error): web same-origin tidak
+// membutuhkannya, tapi APK/Android WebView memanggil resolver ini
+// cross-origin — tanpa header ini fetch playlist/segmen HLS gagal
+// sebelum sampai ke player. Allowlist host di bawah tidak berubah.
+function setCorsHeaders(res) {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Range');
+  res.setHeader('Access-Control-Expose-Headers', 'Content-Length, Content-Range, Accept-Ranges');
+}
+
 export default async function handler(req, res) {
+  setCorsHeaders(res);
+  if (req.method === 'OPTIONS') {
+    res.status(204).end();
+    return;
+  }
+  try {
+    await handleResolve(req, res);
+  } catch {
+    // Error tak terduga pun tetap membawa header CORS di atas.
+    if (!res.headersSent) res.status(502).send('Videonyanya belum bisa diputar dari server ini. Coba server lain ya.');
+    else if (!res.writableEnded) res.end();
+  }
+}
+
+async function handleResolve(req, res) {
   if (!['GET', 'HEAD'].includes(req.method)) {
     res.status(405).send('Metode tidak didukung.');
     return;
