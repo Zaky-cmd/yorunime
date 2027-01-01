@@ -201,6 +201,18 @@ const VideoPlayer = forwardRef(function VideoPlayer(
     }, 2800);
   }, []);
 
+  // Tap/click area video HANYA menampilkan/menyembunyikan kontrol.
+  // Pause/play hanya lewat tombol pause/play (atau shortcut spasi/K),
+  // sesuai permintaan Zaky — tap layar tidak boleh mem-pause video.
+  const handleVideoTap = useCallback(() => {
+    if (showControls && playing) {
+      clearTimeout(hideTimer.current);
+      setShowControls(false);
+    } else {
+      pokeControls();
+    }
+  }, [showControls, playing, pokeControls]);
+
   const togglePlay = useCallback(() => {
     const v = videoRef.current;
     if (!v) return;
@@ -266,7 +278,6 @@ const VideoPlayer = forwardRef(function VideoPlayer(
     <div
       ref={wrapRef}
       onMouseMove={pokeControls}
-      onTouchStart={pokeControls}
       className={`watch-player-shell group relative w-full select-none overflow-hidden bg-black ${fullscreen ? 'h-full' : theater ? 'aspect-video max-h-[82vh]' : 'aspect-video'} rounded-3xl border border-white/[0.07] shadow-card ${fullscreen ? 'rounded-none border-0' : ''} ${rotated ? 'player-rotated' : ''}`}
     >
       <video
@@ -277,7 +288,7 @@ const VideoPlayer = forwardRef(function VideoPlayer(
         preload="auto"
         referrerPolicy="no-referrer"
         className="h-full w-full object-contain"
-        onClick={togglePlay}
+        onClick={handleVideoTap}
         onDoubleClick={toggleFullscreen}
         onPlay={() => { setPlaying(true); pokeControls(); }}
         onPause={() => { setPlaying(false); setShowControls(true); }}
@@ -329,12 +340,12 @@ const VideoPlayer = forwardRef(function VideoPlayer(
       ))}
 
       {!playing && !waiting && !failed && (
-        <button onClick={togglePlay} aria-label="Putar"
-          className="absolute inset-0 flex items-center justify-center bg-black/25">
-          <span className="flex h-[72px] w-[72px] items-center justify-center rounded-full bg-violet2 text-white shadow-glow transition hover:scale-105 active:scale-95">
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/25">
+          <button onClick={togglePlay} aria-label="Putar"
+            className="pointer-events-auto flex h-[72px] w-[72px] items-center justify-center rounded-full bg-violet2 text-white shadow-glow transition hover:scale-105 active:scale-95">
             <Play className="ml-1 h-8 w-8 fill-current" />
-          </span>
-        </button>
+          </button>
+        </div>
       )}
 
       <div className={`absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 via-black/50 to-transparent px-3 pb-3 pt-10 transition-opacity duration-300 sm:px-5 ${showControls || !playing ? 'opacity-100' : 'pointer-events-none opacity-0'}`}>
