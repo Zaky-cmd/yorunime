@@ -87,3 +87,34 @@ input[type='range'].seek::-moz-range-thumb {
 .anim-hero { animation: fade-in .6s ease-out both; }
 .anim-toast { animation: toast-in .25s ease-out both; }
 .anim-flash { animation: flash-pop .45s ease-out both; }
+
+/* Player diputar 90 derajat saat browser HP menolak lock orientasi
+   landscape: tetap landscape memenuhi layar, kontrol ikut terputar
+   dan tetap bisa diketuk. */
+.player-rotated {
+  position: fixed !important;
+  left: 50%;
+  top: 50%;
+  z-index: 100;
+  width: 100dvh !important;
+  height: 100dvw !important;
+  max-width: none !important;
+  max-height: none !important;
+  aspect-ratio: auto !important;
+  border-radius: 0 !important;
+  border: 0 !important;
+  transform: translate(-50%, -50%) rotate(90deg);
+  transform-origin: center center;
+}
+
+/* HP diputar landscape manual: tinggi layar pendek, jadi player
+   dibatasi setinggi viewport (dikurangi bar atas) dan dipusatkan,
+   bukan selebar layar yang membuat kontrol jatuh di bawah fold. */
+@media (orientation: landscape) and (max-height: 540px) {
+  .watch-player-shell:not(:fullscreen):not(.player-rotated) {
+    width: min(100%, calc((100dvh - 4.5rem) * 16 / 9));
+    margin-inline: auto;
+  }
+  .watch-topbar { margin-bottom: 0.5rem; }
+  .immersive-main { padding-top: 0.5rem !important; padding-bottom: 1.5rem !important; }
+}

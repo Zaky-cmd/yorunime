@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
-  Bookmark, BookmarkCheck, ChevronLeft, Download, ListVideo, MonitorPlay,
+  Bookmark, BookmarkCheck, ChevronLeft, Download, ListVideo, Maximize, Minimize, MonitorPlay,
   Play, RectangleHorizontal, SkipBack, SkipForward, ToggleLeft, ToggleRight,
 } from 'lucide-react';
 import { api, cacheKey, normalizeQuality, peekCache } from '../services/api';
 import { useApi } from '../hooks/useApi';
 import { useLibrary } from '../context/LibraryContext';
 import VideoPlayer from '../components/VideoPlayer';
+import useLandscapeFullscreen from '../hooks/useLandscapeFullscreen';
 import { PosterImage } from '../components/Cards';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { ErrorState } from '../components/States';
@@ -32,6 +33,7 @@ export default function Watch() {
   const triedRef = useRef(new Set());
   const playedRef = useRef(false);
   const playerRef = useRef(null);
+  const embedFs = useLandscapeFullscreen();
   const resumeRef = useRef(0);
 
   const detail = useApi(() => api.animeDetail(animeId), [animeId],
@@ -186,7 +188,7 @@ export default function Watch() {
 
   return (
     <div className={theater ? '' : 'mx-auto max-w-5xl'}>
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+      <div className="watch-topbar mb-4 flex flex-wrap items-center justify-between gap-3">
         <button onClick={() => navigate(`/anime/${animeId}`)}
           className="inline-flex items-center gap-1 text-sm font-semibold text-zinc-400 transition hover:text-white">
           <ChevronLeft className="h-4 w-4" /> {anime?.title || 'Detail anime'}
@@ -200,7 +202,8 @@ export default function Watch() {
       {!activeServer ? (
         <div className="skeleton aspect-video w-full rounded-3xl" />
       ) : isEmbed(activeServer) ? (
-        <div className="relative aspect-video w-full overflow-hidden rounded-3xl border border-white/[0.07] bg-black shadow-card">
+        <div ref={embedFs.wrapRef}
+          className={`watch-player-shell relative aspect-video w-full overflow-hidden rounded-3xl border border-white/[0.07] bg-black shadow-card ${embedFs.fullscreen ? 'h-full rounded-none border-0' : ''} ${embedFs.rotated ? 'player-rotated' : ''}`}>
           {embedStarted ? (
             <iframe
               key={activeServer.key}
@@ -230,6 +233,12 @@ export default function Watch() {
                   Ketuk untuk mulai memutar. Skip Opening & resume mungkin tidak tersedia di jalur ini.
                 </span>
               </span>
+            </button>
+          )}
+          {embedStarted && (
+            <button onClick={() => embedFs.toggleFullscreen()} aria-label="Layar penuh"
+              className="absolute bottom-3 right-3 z-10 flex h-10 w-10 items-center justify-center rounded-full bg-black/60 text-white transition hover:bg-black/80 active:scale-90">
+              {embedFs.fullscreen ? <Minimize className="h-5 w-5" /> : <Maximize className="h-5 w-5" />}
             </button>
           )}
         </div>

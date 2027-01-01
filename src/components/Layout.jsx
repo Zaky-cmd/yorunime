@@ -98,7 +98,7 @@ export default function Layout() {
         </header>
       )}
 
-      <main className={`mx-auto w-full max-w-[1400px] px-4 sm:px-6 lg:pr-8 ${fullscreen ? 'lg:pl-8' : 'lg:pl-[17rem]'} ${immersive ? 'pb-10 pt-4 lg:pt-8' : 'pb-28 pt-2 lg:pb-14 lg:pt-8'}`}>
+      <main className={`mx-auto w-full max-w-[1400px] px-4 sm:px-6 lg:pr-8 ${fullscreen ? 'lg:pl-8' : 'lg:pl-[17rem]'} ${immersive ? 'immersive-main pb-10 pt-4 lg:pt-8' : 'pb-28 pt-2 lg:pb-14 lg:pt-8'}`}>
         <div key={location.pathname.split('/').slice(0, 2).join('/')} className="anim-fade-in">
           <Outlet />
         </div>

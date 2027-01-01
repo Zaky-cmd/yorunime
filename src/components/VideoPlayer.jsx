@@ -5,6 +5,7 @@ import {
 } from 'lucide-react';
 import { formatTime } from '../utils/format';
 import { preferredImageUrl } from './SafeImage';
+import useLandscapeFullscreen from '../hooks/useLandscapeFullscreen';
 
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
 
@@ -17,7 +18,7 @@ const VideoPlayer = forwardRef(function VideoPlayer(
   ref,
 ) {
   const videoRef = useRef(null);
-  const wrapRef = useRef(null);
+  const { wrapRef, fullscreen, rotated, toggleFullscreen: toggleFs } = useLandscapeFullscreen();
   const hideTimer = useRef(null);
   const lastReport = useRef(0);
   const [playing, setPlaying] = useState(false);
@@ -28,7 +29,6 @@ const VideoPlayer = forwardRef(function VideoPlayer(
   const [muted, setMuted] = useState(false);
   const [speed, setSpeed] = useState(initialSpeed || 1);
   const [showControls, setShowControls] = useState(true);
-  const [fullscreen, setFullscreen] = useState(false);
   const [flash, setFlash] = useState(null);
   const [failed, setFailed] = useState(false);
   const [hasPlayed, setHasPlayed] = useState(false);
@@ -193,16 +193,6 @@ const VideoPlayer = forwardRef(function VideoPlayer(
     return () => clearInterval(t);
   }, [onStall]);
 
-  useEffect(() => {
-    const onFs = () => {
-      const fs = Boolean(document.fullscreenElement);
-      setFullscreen(fs);
-      if (!fs) { try { screen.orientation?.unlock?.(); } catch { /* abaikan */ } }
-    };
-    document.addEventListener('fullscreenchange', onFs);
-    return () => document.removeEventListener('fullscreenchange', onFs);
-  }, []);
-
   const pokeControls = useCallback(() => {
     setShowControls(true);
     clearTimeout(hideTimer.current);
@@ -242,19 +232,9 @@ const VideoPlayer = forwardRef(function VideoPlayer(
     pokeControls();
   }, [onSkipOpening, pokeControls]);
 
-  const toggleFullscreen = useCallback(async () => {
-    try {
-      if (document.fullscreenElement) {
-        await document.exitFullscreen();
-        try { screen.orientation?.unlock?.(); } catch { /* abaikan */ }
-      } else {
-        await wrapRef.current?.requestFullscreen?.();
-        // HP: kunci landscape agar video memenuhi layar; browser yang
-        // menolak (mis. iOS) jatuh aman ke fullscreen biasa.
-        try { await screen.orientation?.lock?.('landscape'); } catch { /* abaikan */ }
-      }
-    } catch { /* fullscreen ditolak browser */ }
-  }, []);
+  // Fullscreen otomatis landscape di HP (lock orientasi, fallback
+  // rotasi CSS / fullscreen native iOS) — lihat useLandscapeFullscreen.
+  const toggleFullscreen = useCallback(() => toggleFs(videoRef.current), [toggleFs]);
 
   // Keyboard shortcuts
   useEffect(() => {
@@ -287,7 +267,7 @@ const VideoPlayer = forwardRef(function VideoPlayer(
       ref={wrapRef}
       onMouseMove={pokeControls}
       onTouchStart={pokeControls}
-      className={`group relative w-full select-none overflow-hidden bg-black ${fullscreen ? 'h-full' : theater ? 'aspect-video max-h-[82vh]' : 'aspect-video'} rounded-3xl border border-white/[0.07] shadow-card ${fullscreen ? 'rounded-none border-0' : ''}`}
+      className={`watch-player-shell group relative w-full select-none overflow-hidden bg-black ${fullscreen ? 'h-full' : theater ? 'aspect-video max-h-[82vh]' : 'aspect-video'} rounded-3xl border border-white/[0.07] shadow-card ${fullscreen ? 'rounded-none border-0' : ''} ${rotated ? 'player-rotated' : ''}`}
     >
       <video
         ref={videoRef}
@@ -296,7 +276,7 @@ const VideoPlayer = forwardRef(function VideoPlayer(
         disablePictureInPicture
         preload="auto"
         referrerPolicy="no-referrer"
-        className="h-full w-full"
+        className="h-full w-full object-contain"
         onClick={togglePlay}
         onDoubleClick={toggleFullscreen}
         onPlay={() => { setPlaying(true); pokeControls(); }}
